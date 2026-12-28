@@ -1,0 +1,6 @@
+{
+  "name": "CLICKSY",
+  "description": "Find Your Kind of Weird. A global friendship-first social networking platform for authentic connections, shared experiences, and real-time conversations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

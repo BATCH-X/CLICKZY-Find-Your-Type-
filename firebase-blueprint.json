@@ -1,0 +1,762 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public non-PII profile information for a CLICKSY member.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Unique lowercase public handle."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Public display name."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 220,
+          "description": "Short member bio."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional city or country."
+        },
+        "interests": {
+          "type": "array",
+          "description": "Up to 8 short interest labels."
+        },
+        "age": {
+          "type": "number",
+          "description": "Calculated age in years derived from private dateOfBirth (13-120)."
+        },
+        "isMinor": {
+          "type": "boolean",
+          "description": "Derived minor safety flag (true when age < 18)."
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional public country-level location."
+        },
+        "hobbies": {
+          "type": "array",
+          "description": "Optional public list of up to 20 hobbies."
+        },
+        "musicTaste": {
+          "type": "array",
+          "description": "Optional public list of up to 16 music genres."
+        },
+        "hasCountry": {
+          "type": "boolean",
+          "description": "Verified boolean flag indicating country is set."
+        },
+        "hasHobbies": {
+          "type": "boolean",
+          "description": "Verified boolean flag indicating hobbies are set."
+        },
+        "hasMusicTaste": {
+          "type": "boolean",
+          "description": "Verified boolean flag indicating music taste is set."
+        },
+        "hasHeight": {
+          "type": "boolean",
+          "description": "Verified boolean flag indicating private height is saved in userPrivate."
+        },
+        "hasLifestyle": {
+          "type": "boolean",
+          "description": "Verified boolean flag indicating private lifestyle preferences are saved in userPrivate."
+        },
+        "profileCompletion": {
+          "type": "number",
+          "description": "Rule-verified profile completion percentage (0, 20, 40, 60, 80, or 100)."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "HTTPS URL to member avatar image."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Optional HTTPS URL to profile cover banner."
+        },
+        "isPrivate": {
+          "type": "boolean",
+          "description": "Whether the account requires follow approval."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "suspended", "pending"],
+          "description": "Account lifecycle status managed by system rules."
+        },
+        "followersCount": {
+          "type": "number",
+          "description": "Total follower count."
+        },
+        "followingCount": {
+          "type": "number",
+          "description": "Total following count."
+        },
+        "postsCount": {
+          "type": "number",
+          "description": "Total authored posts count."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Real-time presence status."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last seen server timestamp."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last authenticated login server timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "displayName",
+        "bio",
+        "location",
+        "interests",
+        "avatarUrl",
+        "followersCount",
+        "followingCount",
+        "postsCount",
+        "isOnline",
+        "lastSeen",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Strictly isolated PII and private preference fields readable and writable only by the account owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "dateOfBirth": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "isMinor": {
+          "type": "boolean"
+        },
+        "heightCm": {
+          "type": "number",
+          "description": "Strictly private height in centimeters (90-250, or 0 when cleared)."
+        },
+        "heightUnit": {
+          "type": "string",
+          "enum": ["cm", "ft_in"],
+          "description": "User display unit preference for their private height."
+        },
+        "lifestylePreferences": {
+          "type": "array",
+          "description": "Strictly private lifestyle preferences (up to 16 items) used only for discovery matching."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "dateOfBirth", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Private user account and notification preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "emailNotifications": {
+          "type": "boolean"
+        },
+        "messageNotifications": {
+          "type": "boolean"
+        },
+        "followNotifications": {
+          "type": "boolean"
+        },
+        "newPostNotifications": {
+          "type": "boolean"
+        },
+        "privateProfile": {
+          "type": "boolean"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "emailNotifications", "messageNotifications", "privateProfile", "theme", "updatedAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Atomic reservation mapping lowercase username to owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Public social media post authored by a CLICKSY member.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "authorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "authorAvatarUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "mediaUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["none", "image", "video"]
+        },
+        "shareSlug": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "commentsCount": {
+          "type": "number"
+        },
+        "repostsCount": {
+          "type": "number"
+        },
+        "isEdited": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorUsername",
+        "authorDisplayName",
+        "authorAvatarUrl",
+        "caption",
+        "mediaUrl",
+        "mediaType",
+        "shareSlug",
+        "likesCount",
+        "commentsCount",
+        "repostsCount",
+        "isEdited",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Reply on a social post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "authorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "authorAvatarUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "postId",
+        "authorId",
+        "authorUsername",
+        "authorDisplayName",
+        "authorAvatarUrl",
+        "content",
+        "createdAt"
+      ]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "Unique like edge for a post by a user.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "Repost": {
+      "title": "Repost",
+      "description": "Unique repost edge for a post by a user.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "repostedByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "repostedByDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["postId", "userId", "repostedByUsername", "repostedByDisplayName", "createdAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Directed follow edge between two users.",
+      "type": "object",
+      "properties": {
+        "followerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "followingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["followerId", "followingId", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "One-to-one private messaging conversation metadata.",
+      "type": "object",
+      "properties": {
+        "participantIds": {
+          "type": "array",
+          "description": "Strictly 2 sorted participant UIDs."
+        },
+        "participantKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lastMessageMediaType": {
+          "type": "string",
+          "enum": ["none", "image", "video"]
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "participantIds",
+        "participantKey",
+        "lastMessageText",
+        "lastMessageMediaType",
+        "lastMessageSenderId",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConversationMember": {
+      "title": "ConversationMember",
+      "description": "Membership document enforcing Master Gate access control for a conversation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unreadCount": {
+          "type": "number"
+        },
+        "lastReadAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "unreadCount", "lastReadAt", "joinedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Private chat message inside a conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "mediaUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["none", "image", "video"]
+        },
+        "sharedPostSlug": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "sharedPostCaption": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sharedPostAuthorUsername": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "readBy": {
+          "type": "array",
+          "description": "Up to 2 UIDs indicating who read the message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "conversationId",
+        "senderId",
+        "text",
+        "mediaUrl",
+        "mediaType",
+        "sharedPostSlug",
+        "sharedPostCaption",
+        "sharedPostAuthorUsername",
+        "readBy",
+        "createdAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification delivered to a specific recipient.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "actorDisplayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "actorAvatarUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "type": {
+          "type": "string",
+          "enum": ["like", "comment", "repost", "follow", "message", "share"]
+        },
+        "postId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "postSlug": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "conversationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "messagePreview": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "recipientId",
+        "actorId",
+        "actorUsername",
+        "actorDisplayName",
+        "actorAvatarUrl",
+        "type",
+        "postId",
+        "postSlug",
+        "conversationId",
+        "messagePreview",
+        "isRead",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public non-PII profile documents indexed by Firebase Auth UID."
+    },
+    "/userPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated PII documents (email, dateOfBirth) readable only by the owner."
+    },
+    "/userSettings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private user settings readable and writable only by the owner."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique lowercase username claims preventing duplicate handles."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Public social posts ordered by createdAt descending."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments belonging to a post."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/Like" },
+      "description": "Unique like edge keyed by liker UID."
+    },
+    "/posts/{postId}/reposts/{userId}": {
+      "schema": { "$ref": "#/entities/Repost" },
+      "description": "Unique repost edge keyed by reposter UID."
+    },
+    "/reposts/{repostId}": {
+      "schema": { "$ref": "#/entities/Repost" },
+      "description": "Profile-scoped repost index keyed by {postId}_{userId}."
+    },
+    "/followers/{edgeId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Follow relationships keyed by {followerId}_{followingId}."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 conversation metadata for two verified participants."
+    },
+    "/conversations/{conversationId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ConversationMember" },
+      "description": "Master Gate membership subcollection tracking per-user unread count and read time."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Private real-time messages scoped strictly to conversation members."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Notifications scoped strictly to recipientId."
+    }
+  }
+}
