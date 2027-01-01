@@ -14,7 +14,7 @@ export function CreatePostPage() {
             Create a post
           </h1>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Share a photo, short video, or thought with the CLICKSY community.
+            Share a photo, short video, or thought with your circle.
           </p>
         </div>
 

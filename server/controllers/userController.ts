@@ -343,7 +343,7 @@ export async function discoverUsers(req: AuthRequest, res: Response, next: NextF
 
     const viewerCompletion = computeServerCompletion(viewer);
     if (viewerCompletion.profileCompletion < 100) {
-      res.status(403).json({ error: 'Complete your profile to 100% to unlock Clikzy Filters.' });
+      res.status(403).json({ error: 'Complete your profile to 100% to unlock TWIBE Filters.' });
       return;
     }
 

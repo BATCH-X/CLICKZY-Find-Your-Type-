@@ -1,6 +1,7 @@
 import {
   HEIGHT_MAX_CM,
   HEIGHT_MIN_CM,
+  normalizeGender,
   PROFILE_COMPLETION_FIELDS,
   type ProfileCompletionFieldKey,
 } from '../constants/profileOptions.ts';
@@ -11,12 +12,16 @@ export interface ProfileCompletionInput {
   musicTaste?: string[] | null;
   heightCm?: number | null;
   lifestylePreferences?: string[] | null;
+  gender?: string | null;
   hasCountry?: boolean;
   hasHobbies?: boolean;
   hasMusicTaste?: boolean;
   hasHeight?: boolean;
   hasLifestyle?: boolean;
+  hasGender?: boolean;
 }
+
+const SIX_FIELD_PERCENTAGES = [0, 17, 33, 50, 67, 83, 100] as const;
 
 export interface ProfileCompletionStatus {
   percentage: number;
@@ -62,7 +67,7 @@ export function isEligibleRegistrationAge(dateOfBirth: string | null | undefined
 }
 
 /**
- * Computes profile completion strictly from the 5 optional fields (20% each = 100%).
+ * Computes profile completion strictly from the 6 equally weighted optional fields (~16.67% each = exact 100%).
  * Date of Birth is mandatory at signup and deliberately excluded from completion %.
  */
 export function computeProfileCompletion(input: ProfileCompletionInput | null | undefined): ProfileCompletionStatus {
@@ -90,6 +95,7 @@ export function computeProfileCompletion(input: ProfileCompletionInput | null | 
       safe.lifestylePreferences.filter((l) => typeof l === 'string' && l.trim()).length > 0) ||
       safe.hasLifestyle === true
   );
+  const gender = Boolean(normalizeGender(safe.gender) !== '' || safe.hasGender === true);
 
   const fields: Record<ProfileCompletionFieldKey, boolean> = {
     country,
@@ -97,13 +103,14 @@ export function computeProfileCompletion(input: ProfileCompletionInput | null | 
     musicTaste,
     height,
     lifestyle,
+    gender,
   };
 
   const completedCount = PROFILE_COMPLETION_FIELDS.reduce(
     (acc, item) => acc + (fields[item.key] ? 1 : 0),
     0
   );
-  const percentage = completedCount * 20;
+  const percentage = SIX_FIELD_PERCENTAGES[Math.min(completedCount, 6)] ?? 0;
   const missingFields = PROFILE_COMPLETION_FIELDS.filter((item) => !fields[item.key]).map((item) => ({
     key: item.key,
     label: item.label,
@@ -130,7 +137,10 @@ export function isDiscoveryAgeCompatible(
   targetAge: number | null | undefined,
   targetIsMinor: boolean | undefined
 ): boolean {
-  const viewerMinor = Boolean(viewerIsMinor);
+  if (typeof viewerIsMinor !== 'boolean') {
+    // Unknown viewer cohort fails closed to prevent accidental cross-cohort discovery.
+    return false;
+  }
   const inferredTargetMinor =
     typeof targetIsMinor === 'boolean'
       ? targetIsMinor
@@ -139,11 +149,11 @@ export function isDiscoveryAgeCompatible(
         : null;
 
   if (inferredTargetMinor === null) {
-    // Legacy accounts without recorded age/isMinor: do not expose to minors for safety.
-    return !viewerMinor;
+    // Unknown-age accounts are excluded from both minor and adult discovery.
+    return false;
   }
 
-  return viewerMinor === inferredTargetMinor;
+  return viewerIsMinor === inferredTargetMinor;
 }
 
 export function getAllowedAgeBounds(isMinor: boolean | undefined): { min: number; max: number } {

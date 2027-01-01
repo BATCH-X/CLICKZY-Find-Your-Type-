@@ -1,7 +1,7 @@
 import { ArrowRight, CheckCircle2, Circle, Lock, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PROFILE_COMPLETION_FIELDS } from '../constants/profileOptions.ts';
+import { COMPLETION_FIELD_WEIGHT_LABEL, PROFILE_COMPLETION_FIELDS } from '../constants/profileOptions.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useFilters } from '../context/FilterContext.tsx';
 
@@ -49,7 +49,7 @@ export function UnlockFiltersModal() {
                 id="unlock-filters-title"
                 className="font-display text-lg font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
               >
-                Unlock Clikzy Filters
+                Unlock Filters
               </h2>
               <p className="text-xs font-medium tabular-nums text-[var(--text-muted)]">
                 Your Profile: {completion.percentage}% Complete
@@ -105,7 +105,9 @@ export function UnlockFiltersModal() {
                   )}
                   <span>{item.label}</span>
                 </span>
-                <span className="tabular-nums text-[var(--text-muted)]">{done ? 'Done' : '+20%'}</span>
+                <span className="tabular-nums text-[var(--text-muted)]">
+                  {done ? 'Done' : `+${COMPLETION_FIELD_WEIGHT_LABEL}`}
+                </span>
               </li>
             );
           })}

@@ -6,7 +6,9 @@ import {
   type AppCheck,
 } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getDatabase, type Database } from 'firebase/database';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export interface AppCheckStatus {
@@ -24,14 +26,34 @@ function isLocalhostHost(): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 }
 
-// Public reCAPTCHA Enterprise site key (never place secret keys in client env vars or config).
-const RECAPTCHA_ENTERPRISE_SITE_KEY = (
-  import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY ||
-  firebaseConfig.recaptchaSiteKey ||
-  ''
-).trim();
+function normalizeClientEnv(raw: string | undefined): string {
+  let val = (raw || '').trim();
+  if (
+    val.length >= 2 &&
+    ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
 
-const DEBUG_TOKEN_ENV = (import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || '').trim();
+// Public reCAPTCHA Enterprise site keys (never place secret keys in client env vars or config).
+const RAW_RECAPTCHA_SITE_KEY = normalizeClientEnv(
+  import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || firebaseConfig.recaptchaSiteKey
+);
+export const RECAPTCHA_ENTERPRISE_SITE_KEY = /^[A-Za-z0-9_-]{20,}$/.test(RAW_RECAPTCHA_SITE_KEY)
+  ? RAW_RECAPTCHA_SITE_KEY
+  : '';
+
+const RAW_CHALLENGE_SITE_KEY = normalizeClientEnv(
+  import.meta.env.VITE_RECAPTCHA_ENTERPRISE_CHALLENGE_SITE_KEY
+);
+export const RECAPTCHA_ENTERPRISE_CHALLENGE_SITE_KEY = /^[A-Za-z0-9_-]{20,}$/.test(RAW_CHALLENGE_SITE_KEY)
+  ? RAW_CHALLENGE_SITE_KEY
+  : '';
+
+const RAW_DEBUG_TOKEN_ENV = normalizeClientEnv(import.meta.env.VITE_APPCHECK_DEBUG_TOKEN);
+const DEBUG_TOKEN_ENV = /^[0-9a-fA-F-]{16,}$/.test(RAW_DEBUG_TOKEN_ENV) ? RAW_DEBUG_TOKEN_ENV : '';
 
 let appCheckInstance: AppCheck | null = null;
 const appCheckStatus: AppCheckStatus = {
@@ -56,8 +78,9 @@ function initAppCheckOnce(): AppCheck | null {
   }
 
   if (!RECAPTCHA_ENTERPRISE_SITE_KEY) {
-    appCheckStatus.error =
-      'reCAPTCHA Enterprise site key is not configured yet. Set VITE_RECAPTCHA_ENTERPRISE_SITE_KEY or recaptchaSiteKey in firebase-applet-config.json.';
+    appCheckStatus.error = RAW_RECAPTCHA_SITE_KEY
+      ? 'VITE_RECAPTCHA_ENTERPRISE_SITE_KEY does not look like a valid reCAPTCHA Enterprise site key. App Check is paused until a valid site key is set.'
+      : 'reCAPTCHA Enterprise site key is not configured yet. Set VITE_RECAPTCHA_ENTERPRISE_SITE_KEY or recaptchaSiteKey in firebase-applet-config.json.';
     return null;
   }
 
@@ -105,12 +128,52 @@ export async function ensureAppCheckToken(forceRefresh = false): Promise<string 
 // Pass the explicit database ID provisioned by AI Studio — never default silently.
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const FIREBASE_STORAGE_BUCKET = firebaseConfig.storageBucket || '';
+
+function isValidRealtimeDatabaseUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host.endsWith('.firebaseio.com') || host.endsWith('.firebasedatabase.app');
+  } catch {
+    return false;
+  }
+}
+
+// Realtime Database URL is configured strictly via VITE_FIREBASE_DATABASE_URL or firebaseConfig.databaseURL.
+// Never invent a fallback URL, never fake online presence, and never pass an invalid URL to getDatabase()
+// (which logs a fatal @firebase/database error before throwing).
+const RAW_FIREBASE_DATABASE_URL = normalizeClientEnv(
+  import.meta.env.VITE_FIREBASE_DATABASE_URL ||
+    (firebaseConfig as { databaseURL?: string }).databaseURL
+);
+const HAS_VALID_DATABASE_URL = isValidRealtimeDatabaseUrl(RAW_FIREBASE_DATABASE_URL);
+export const FIREBASE_DATABASE_URL = HAS_VALID_DATABASE_URL ? RAW_FIREBASE_DATABASE_URL : '';
+
+let rtdbInstance: Database | null = null;
+if (HAS_VALID_DATABASE_URL) {
+  try {
+    rtdbInstance = getDatabase(app, FIREBASE_DATABASE_URL);
+  } catch (err) {
+    console.warn('Firebase Realtime Database initialization warning:', err);
+    rtdbInstance = null;
+  }
+} else if (RAW_FIREBASE_DATABASE_URL) {
+  console.warn(
+    'Skipping Firebase Realtime Database initialization: VITE_FIREBASE_DATABASE_URL must be a valid https://<project>.firebaseio.com or https://<project>.firebasedatabase.app URL.'
+  );
+}
+
+export const rtdb: Database | null = rtdbInstance;
+export const isRealtimeDatabaseConfigured = Boolean(rtdbInstance);
 
 export enum OperationType {
   CREATE = 'create',

@@ -88,6 +88,7 @@ export const restApiAdapter: DataServiceContract = {
       emailNotifications: true,
       messageNotifications: true,
       privateProfile: false,
+      showActivityStatus: true,
       theme: 'system',
     };
   },
@@ -129,7 +130,8 @@ export const restApiAdapter: DataServiceContract = {
   async createPost(_author, caption, mediaFile) {
     const formData = new FormData();
     formData.append('caption', caption.trim());
-    if (mediaFile) formData.append('media', mediaFile);
+    const singleFile = Array.isArray(mediaFile) ? mediaFile[0] : mediaFile;
+    if (singleFile) formData.append('media', singleFile);
     const res = await apiRequest<{ post: PostItem }>('/api/posts', {
       method: 'POST',
       body: formData,

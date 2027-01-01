@@ -36,14 +36,9 @@ export function FilterProvider({ children }: { children: ReactNode }) {
   const isFilterUnlocked = completion.isComplete;
 
   const openFilterTrigger = useCallback(() => {
-    if (!isFilterUnlocked) {
-      setFilterPanelOpen(false);
-      setUnlockModalOpen(true);
-      return;
-    }
     setUnlockModalOpen(false);
     setFilterPanelOpen((prev) => !prev);
-  }, [isFilterUnlocked]);
+  }, []);
 
   const closeFilterPanel = useCallback(() => setFilterPanelOpen(false), []);
   const closeUnlockModal = useCallback(() => setUnlockModalOpen(false), []);
@@ -72,7 +67,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
       activeFilters: isFilterUnlocked ? activeFilters : EMPTY_DISCOVERY_FILTERS,
       hasActiveFilters: isFilterUnlocked && hasActiveDiscoveryFilters(activeFilters),
       activeGroupCount: isFilterUnlocked ? countActiveFilterGroups(activeFilters) : 0,
-      filterPanelOpen: isFilterUnlocked && filterPanelOpen,
+      filterPanelOpen,
       unlockModalOpen,
       openFilterTrigger,
       closeFilterPanel,

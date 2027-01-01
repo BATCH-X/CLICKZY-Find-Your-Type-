@@ -1,3 +1,4 @@
+import { ApiError, apiRequest } from '../api.ts';
 import type { DiscoveryFilters } from './discoveryService.ts';
 
 export interface AiInterpretResult {
@@ -23,17 +24,7 @@ export async function interpretDescriptionToFilters(params: {
   isMinor?: boolean;
   profileCompletion: number;
 }): Promise<AiInterpretResult> {
-  const response = await fetch('/api/discovery/interpret', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      description: params.description.trim(),
-      isMinor: Boolean(params.isMinor),
-      profileCompletion: params.profileCompletion,
-    }),
-  });
-
-  const data = (await response.json().catch(() => ({}))) as {
+  let data: {
     error?: string;
     code?: string;
     filters?: {
@@ -50,14 +41,23 @@ export async function interpretDescriptionToFilters(params: {
     };
   };
 
-  if (!response.ok) {
-    if (response.status === 503 && data.code === 'AI_NOT_CONFIGURED') {
+  try {
+    data = await apiRequest('/api/discovery/interpret', {
+      method: 'POST',
+      body: JSON.stringify({
+        description: params.description.trim(),
+        isMinor: Boolean(params.isMinor),
+        profileCompletion: params.profileCompletion,
+      }),
+    });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 503 && err.code === 'AI_NOT_CONFIGURED') {
       throw new AiNotConfiguredError(
-        data.error ||
+        err.message ||
           'AI Filters require a configured Gemini API key on the server. Manual Filters remain available.'
       );
     }
-    throw new Error(data.error || 'Unable to generate filters right now.');
+    throw new Error(err instanceof Error ? err.message : 'Unable to generate filters right now.');
   }
 
   const f = data.filters || {};

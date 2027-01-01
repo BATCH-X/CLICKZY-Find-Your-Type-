@@ -64,6 +64,7 @@ export function DiscoveryFilterPanel() {
   const { user } = useAuth();
   const {
     completion,
+    isFilterUnlocked,
     activeFilters,
     filterPanelOpen,
     closeFilterPanel,
@@ -249,34 +250,66 @@ export function DiscoveryFilterPanel() {
               role="tab"
               aria-selected={activeTab === 'manual'}
               onClick={() => setActiveTab('manual')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-semibold transition-all whitespace-nowrap ${
                 activeTab === 'manual'
                   ? 'liquid-segmented-active'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Manual Filters
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              Manual
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'ai'}
               onClick={() => setActiveTab('ai')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-semibold transition-all whitespace-nowrap ${
                 activeTab === 'ai'
                   ? 'liquid-segmented-active'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
               AI Filters
             </button>
           </div>
         </div>
 
         {/* Tab Body */}
-        {activeTab === 'manual' ? (
+        {!isFilterUnlocked ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 overflow-y-auto px-6 py-10 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Lock className="h-5 w-5" />
+            </span>
+            <div className="space-y-1.5">
+              <h3 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                Complete your profile to unlock {activeTab === 'ai' ? 'AI Filters' : 'Manual Filters'}
+              </h3>
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                Your profile is <span className="font-semibold tabular-nums">{completion.percentage}%</span> complete. Finish the remaining details to unlock Filters.
+              </p>
+            </div>
+            <div className="h-2 w-full max-w-[240px] overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-all"
+                style={{ width: `${completion.percentage}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  closeFilterPanel();
+                  navigate(`/profile/${user.username}`);
+                }}
+                className="liquid-btn-contrast inline-flex h-9 items-center rounded-full px-5 text-xs font-semibold"
+              >
+                Complete profile
+              </button>
+            </div>
+          </div>
+        ) : activeTab === 'manual' ? (
           <>
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
               {/* 1. Country */}
@@ -755,7 +788,7 @@ export function DiscoveryFilterPanel() {
 
                   {!aiHasCriteria ? (
                     <p className="text-xs text-[var(--text-muted)]">
-                      No matching Clikzy filter options were detected. Try describing countries, age range, hobbies, music genres, or lifestyle preferences.
+                      No matching filter options were detected. Try describing countries, age range, hobbies, music genres, or lifestyle preferences.
                     </p>
                   ) : (
                     <div className="space-y-2.5 text-xs">
@@ -954,7 +987,7 @@ export function DiscoveryFilterPanel() {
               )}
 
               <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                AI Filters strictly interpret your description into Clikzy filter criteria using existing safety rules (13–17 vs 18+). Results always come from real Clikzy accounts and never expose private fields.
+                AI Filters strictly interpret your description into filter criteria using existing safety rules (13–17 vs 18+). Results always come from real accounts and never expose private fields.
               </p>
             </div>
 

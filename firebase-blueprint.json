@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Public non-PII profile information for a CLICKSY member.",
+      "description": "Public non-PII profile information for a TWIBE member.",
       "type": "object",
       "properties": {
         "uid": {
@@ -80,23 +80,41 @@
           "type": "boolean",
           "description": "Verified boolean flag indicating private lifestyle preferences are saved in userPrivate."
         },
+        "hasGender": {
+          "type": "boolean",
+          "description": "Verified boolean flag indicating private gender selection is saved in userPrivate."
+        },
         "profileCompletion": {
           "type": "number",
-          "description": "Rule-verified profile completion percentage (0, 20, 40, 60, 80, or 100)."
+          "description": "Rule-verified profile completion percentage across 6 equally weighted fields (0, 17, 33, 50, 67, 83, or 100)."
         },
         "avatarUrl": {
           "type": "string",
           "maxLength": 600,
           "description": "HTTPS URL to member avatar image."
         },
+        "avatarPublicId": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Optional Cloudinary public_id for the current avatar."
+        },
         "coverImageUrl": {
           "type": "string",
           "maxLength": 600,
           "description": "Optional HTTPS URL to profile cover banner."
         },
+        "coverPublicId": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Optional Cloudinary public_id for the current cover image."
+        },
         "isPrivate": {
           "type": "boolean",
           "description": "Whether the account requires follow approval."
+        },
+        "allowDiscovery": {
+          "type": "boolean",
+          "description": "Whether the user opts in to appearing in discovery and compatibility recommendations (defaults to true when omitted)."
         },
         "accountStatus": {
           "type": "string",
@@ -198,6 +216,11 @@
           "type": "array",
           "description": "Strictly private lifestyle preferences (up to 16 items) used only for discovery matching."
         },
+        "gender": {
+          "type": "string",
+          "enum": ["", "male", "female", "non_binary", "prefer_not_to_say"],
+          "description": "Strictly private gender selection stored only for profile completion."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -232,7 +255,17 @@
         "newPostNotifications": {
           "type": "boolean"
         },
+        "callNotifications": {
+          "type": "boolean"
+        },
         "privateProfile": {
+          "type": "boolean"
+        },
+        "allowDiscovery": {
+          "type": "boolean",
+          "description": "Whether the account appears in discovery and compatibility suggestions."
+        },
+        "showActivityStatus": {
           "type": "boolean"
         },
         "theme": {
@@ -272,7 +305,7 @@
     },
     "Post": {
       "title": "Post",
-      "description": "Public social media post authored by a CLICKSY member.",
+      "description": "Public social media post authored by a TWIBE member.",
       "type": "object",
       "properties": {
         "authorId": {
@@ -507,7 +540,7 @@
         },
         "lastMessageMediaType": {
           "type": "string",
-          "enum": ["none", "image", "video"]
+          "enum": ["none", "image", "video", "audio"]
         },
         "lastMessageSenderId": {
           "type": "string",
@@ -558,6 +591,20 @@
         "joinedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "chatTheme": {
+          "type": "string",
+          "enum": ["default", "midnight", "arctic", "sunset", "lavender", "emerald", "light", "aurora"],
+          "description": "Optional per-user, per-conversation Liquid Glass chat theme preference synced across devices."
+        },
+        "isMuted": {
+          "type": "boolean",
+          "description": "Optional per-user mute toggle that suppresses message notifications without blocking delivery."
+        },
+        "clearedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional per-user timestamp hiding earlier messages only in this user's view."
         }
       },
       "required": ["userId", "unreadCount", "lastReadAt", "joinedAt"]
@@ -589,7 +636,11 @@
         },
         "mediaType": {
           "type": "string",
-          "enum": ["none", "image", "video"]
+          "enum": ["none", "image", "video", "audio"]
+        },
+        "mediaDurationSec": {
+          "type": "number",
+          "description": "Optional audio/voicemail duration in seconds (0-600)."
         },
         "sharedPostSlug": {
           "type": "string",
@@ -659,7 +710,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["like", "comment", "repost", "follow", "message", "share"]
+          "enum": ["like", "comment", "reply", "mention", "repost", "follow", "follow_request", "follow_accepted", "new_post", "message", "share", "missed_call"]
         },
         "postId": {
           "type": "string",
@@ -699,6 +750,87 @@
         "isRead",
         "createdAt"
       ]
+    },
+    "Call": {
+      "title": "Call",
+      "description": "WebRTC voice/video call signaling document between two non-blocked users.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerUsername": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "callerDisplayName": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "callerAvatarUrl": { "type": "string", "maxLength": 600 },
+        "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "calleeUsername": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "calleeDisplayName": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "calleeAvatarUrl": { "type": "string", "maxLength": 600 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "declined", "ended", "missed"] },
+        "participantIds": { "type": "array", "description": "Strictly [callerId, calleeId]." },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "endedBy": { "type": "string", "maxLength": 128 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "answeredAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "calleeId", "type", "status", "participantIds", "startedAt", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "WebRTC ICE candidate exchanged between caller and callee.",
+      "type": "object",
+      "properties": {
+        "candidate": { "type": "string", "maxLength": 4096 },
+        "sdpMid": { "type": "string", "maxLength": 128 },
+        "sdpMLineIndex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["candidate", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Metadata record for uploaded media stored in Cloudinary or Firebase Storage (never raw file bytes).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "url": { "type": "string", "maxLength": 2048 },
+        "publicId": { "type": "string", "maxLength": 260 },
+        "resourceType": { "type": "string", "enum": ["image", "video", "raw"] },
+        "mediaFormat": { "type": "string", "maxLength": 32 },
+        "fileSize": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "playbackUrl": { "type": "string", "maxLength": 2048 },
+        "category": {
+          "type": "string",
+          "enum": ["profile", "cover", "post_photo", "post_video", "thumbnail", "story", "message_photo", "message_video", "message_audio"]
+        },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["cloudinary", "firebase"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "url", "publicId", "resourceType", "mediaFormat", "fileSize", "category", "relatedId", "provider", "createdAt"]
+    },
+    "RecommendationCacheItem": {
+      "title": "RecommendationCacheItem",
+      "description": "Owner-only cached compatibility recommendation entry stored per user to speed up repeat discovery loads.",
+      "type": "object",
+      "properties": {
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "score": { "type": "number" },
+        "overlapPercent": { "type": "number" },
+        "compatibilityLabel": { "type": "string", "maxLength": 80 },
+        "reasons": { "type": "array", "description": "Up to 3 short non-sensitive compatibility reasons." },
+        "isNewMember": { "type": "boolean" },
+        "sourceUpdatedAt": { "type": "string", "maxLength": 64 },
+        "computedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetId", "score", "reasons", "isNewMember", "computedAt"]
     }
   },
   "firestore": {
@@ -757,6 +889,26 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },
       "description": "Notifications scoped strictly to recipientId."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/Call" },
+      "description": "WebRTC signaling records scoped strictly to callerId and calleeId."
+    },
+    "/calls/{callId}/callerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "ICE candidates emitted by the caller."
+    },
+    "/calls/{callId}/calleeCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "ICE candidates emitted by the callee."
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Cloudinary/Firebase media metadata records scoped strictly by owner and category visibility."
+    },
+    "/users/{userId}/recommendations/{targetId}": {
+      "schema": { "$ref": "#/entities/RecommendationCacheItem" },
+      "description": "Owner-only cached compatibility recommendation metadata."
     }
   }
 }

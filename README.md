@@ -1,2 +1,2 @@
-#CLICKSY is a social platform 
+# TWIBE is a social platform
 

@@ -1,15 +1,16 @@
 interface BrandLogoProps {
   compact?: boolean;
-  showTagline?: boolean;
+  inverted?: boolean;
   className?: string;
 }
 
-export function BrandLogo({ compact = false, showTagline = false, className = '' }: BrandLogoProps) {
+export function BrandLogo({ compact = false, inverted = false, className = '' }: BrandLogoProps) {
+  const iconSize = compact ? 26 : 32;
   return (
-    <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
+    <div className={`inline-flex items-center gap-2 select-none ${className}`}>
       <svg
-        width={compact ? 28 : 32}
-        height={compact ? 28 : 32}
+        width={iconSize}
+        height={iconSize}
         viewBox="0 0 36 36"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
@@ -22,28 +23,39 @@ export function BrandLogo({ compact = false, showTagline = false, className = ''
           width="32"
           height="32"
           rx="10"
-          fill="var(--accent-soft)"
-          stroke="var(--accent-ring)"
+          fill={inverted ? 'rgba(255,255,255,0.14)' : 'var(--accent-soft)'}
+          stroke={inverted ? 'rgba(255,255,255,0.32)' : 'var(--accent-ring)'}
           strokeWidth="1.2"
         />
-        <circle cx="14.5" cy="18" r="5.8" stroke="var(--accent)" strokeWidth="2.3" />
-        <circle cx="21.5" cy="18" r="5.8" stroke="var(--text-primary)" strokeOpacity="0.85" strokeWidth="2.1" />
-        <circle cx="18" cy="18" r="2" fill="var(--accent)" />
+        <circle
+          cx="14.5"
+          cy="18"
+          r="5.8"
+          stroke={inverted ? 'rgba(255,255,255,0.72)' : 'var(--accent)'}
+          strokeWidth="2.3"
+        />
+        <circle
+          cx="21.5"
+          cy="18"
+          r="5.8"
+          stroke={inverted ? '#FFFFFF' : 'var(--text-primary)'}
+          strokeOpacity={inverted ? '1' : '0.85'}
+          strokeWidth="2.1"
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r="2"
+          fill={inverted ? '#FFFFFF' : 'var(--accent)'}
+        />
       </svg>
-      <div className="flex flex-col leading-none">
-        <span
-          className={`font-display font-semibold tracking-[-0.03em] text-[var(--text-primary)] whitespace-nowrap ${
-            compact ? 'text-[17px]' : 'text-[21px]'
-          }`}
-        >
-          CLICKSY
-        </span>
-        {showTagline && (
-          <span className="mt-0.5 text-[11px] font-medium tracking-[0.01em] text-[var(--text-muted)] whitespace-nowrap">
-            Find Your Kind of Weird.
-          </span>
-        )}
-      </div>
+      <span
+        className={`font-display font-semibold tracking-[0.08em] uppercase ${
+          compact ? 'text-[15px]' : 'text-[18px]'
+        } ${inverted ? 'text-white' : 'text-[var(--text-primary)]'}`}
+      >
+        TWIBE
+      </span>
     </div>
   );
 }

@@ -22,6 +22,9 @@ import { apiRequest, setAuthToken } from '../services/api.ts';
 import { ACTIVE_DATA_PROVIDER, dataService } from '../services/data/index.ts';
 import { provisionFirestoreUserRecords } from '../services/data/firestoreAdapter.ts';
 import { auth, ensureAppCheckToken, googleProvider, testFirestoreConnection } from '../services/firebase.ts';
+import { goOfflineForLogout } from '../services/presence/presenceService.ts';
+import { CaptchaError } from '../services/security/recaptchaService.ts';
+import { useCaptcha } from './CaptchaContext.tsx';
 import type { HealthStatus, UserProfile } from '../types/index.ts';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -82,7 +85,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const PENDING_SIGNUP_KEY = 'clicksy_pending_signup_meta';
 const ACCOUNT_DELETED_KEY = 'clicksy_account_deleted_msg';
-export const ACCOUNT_DELETED_TEXT = 'Your Clikzy account has been successfully deleted.';
+export const ACCOUNT_DELETED_TEXT = 'Your TWIBE account has been successfully deleted.';
 
 function readPendingMeta(): PendingSignupMeta | null {
   try {
@@ -115,6 +118,9 @@ function extractAuthCode(err: unknown): string {
 }
 
 function friendlyAuthError(err: unknown): string {
+  if (err instanceof CaptchaError) {
+    return err.message;
+  }
   const code = extractAuthCode(err);
   const msg = err instanceof Error ? err.message : String(err);
 
@@ -175,6 +181,7 @@ function friendlyAuthError(err: unknown): string {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const { status: captchaStatus, verifyAuthAction } = useCaptcha();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
   const [accountDeletedMessage, setAccountDeletedMessage] = useState<string | null>(() => {
@@ -214,7 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const fbStatus = await testFirestoreConnection();
         setHealth({
           status: 'ok',
-          service: 'CLICKSY Firebase',
+          service: 'TWIBE Firebase',
           dataProvider: 'firebase',
           database: fbStatus === 'connected' ? 'connected' : 'error',
           databaseMessage:
@@ -250,14 +257,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           preferredUsername: meta?.username || undefined,
           strictUsername: Boolean(options?.strictUsername && meta?.username),
           recordLogin: Boolean(options?.recordLogin),
-          avatarUrl: fbUser.photoURL || '',
+          // Never auto-import Google/Gmail account profile photo into TWIBE.
+          avatarUrl: '',
           dateOfBirth: meta?.dateOfBirth || '',
           isMinor: Boolean(meta?.isMinor),
         });
         savePendingMeta(null);
         setPendingVerificationEmail(null);
         setUser(profile);
-        dataService.setPresence(fbUser.uid, true).catch(() => {});
         return profile;
       })();
 
@@ -334,9 +341,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 await signOut(auth).catch(() => {});
                 throw new Error('auth/user-token-expired');
               });
+              const isPasswordAccount = effectiveUser.providerData.some((p) => p.providerId === 'password');
               const profile = await hydrateVerifiedFirebaseUser(effectiveUser, {
                 recordLogin: true,
-                strictUsername: Boolean(readPendingMeta()?.username),
+                strictUsername: isPasswordAccount && Boolean(readPendingMeta()?.username),
               });
               if (active) setUser(profile);
             }
@@ -391,14 +399,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error('Google Sign-In is available when using Firebase Authentication.');
     }
     try {
-      await ensureAppCheckToken();
-      await setPersistence(auth, browserLocalPersistence);
+      // Only await reCAPTCHA Enterprise before popup when configured or partially configured,
+      // keeping popup activation direct when unconfigured so browsers never block the window.
+      if (captchaStatus && captchaStatus.mode !== 'unconfigured') {
+        await verifyAuthAction('google_signin');
+      }
+      // Clear any abandoned manual-signup metadata synchronously so onAuthStateChanged
+      // never applies stale username claims to a Google sign-in.
+      savePendingMeta(null);
       const cred = await signInWithPopup(auth, googleProvider);
-      return await hydrateVerifiedFirebaseUser(cred.user, { recordLogin: true });
+      return await hydrateVerifiedFirebaseUser(cred.user, {
+        recordLogin: true,
+        strictUsername: false,
+      });
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
-  }, [hydrateVerifiedFirebaseUser]);
+  }, [captchaStatus, hydrateVerifiedFirebaseUser, verifyAuthAction]);
 
   const startEmailSignup = useCallback(async (input: SignupInput): Promise<{ needsVerification: boolean; email: string }> => {
     if (input.password !== input.confirmPassword) {
@@ -440,6 +457,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let accountCreated = false;
     try {
+      await verifyAuthAction('signup');
       await ensureAppCheckToken();
       await setPersistence(auth, browserLocalPersistence);
       const cred = await createUserWithEmailAndPassword(auth, cleanEmail, input.password);
@@ -461,7 +479,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       throw new Error(friendlyAuthError(err));
     }
-  }, []);
+  }, [verifyAuthAction]);
 
   const resendVerificationEmail = useCallback(async () => {
     const fbUser = auth.currentUser;
@@ -471,13 +489,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(`Please wait ${Math.ceil(remaining / 1000)}s before requesting another verification email.`);
     }
     try {
+      await verifyAuthAction('email_verification');
       await ensureAppCheckToken();
       await sendEmailVerification(fbUser);
       lastVerificationSentRef.current = Date.now();
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
-  }, []);
+  }, [verifyAuthAction]);
 
   const completeEmailVerification = useCallback(async (): Promise<UserProfile> => {
     const fbUser = auth.currentUser;
@@ -512,15 +531,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await startEmailSignup(input);
         throw new Error('Please verify your email address to activate your account.');
       }
+      const captcha = await verifyAuthAction('signup');
       const data = await apiRequest<{ user: UserProfile; token: string }>('/api/auth/signup', {
         method: 'POST',
-        body: JSON.stringify(input),
+        body: JSON.stringify({
+          ...input,
+          ...(captcha.token ? { captchaToken: captcha.token, captchaTokenType: captcha.tokenType } : {}),
+        }),
       });
       setAuthToken(data.token);
       setUser(data.user);
       return data.user;
     },
-    [startEmailSignup]
+    [startEmailSignup, verifyAuthAction]
   );
 
   const login = useCallback(
@@ -529,7 +552,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const cleanIdentifier = input.identifier.trim();
         if (!cleanIdentifier.includes('@')) {
           throw new Error(
-            'For privacy, CLICKSY does not expose email addresses for username lookups. Sign in with your registered email address or Continue with Google.'
+            'For privacy, TWIBE does not expose email addresses for username lookups. Sign in with your registered email address or Continue with Google.'
           );
         }
         if (!EMAIL_RE.test(cleanIdentifier)) {
@@ -539,6 +562,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           throw new Error('Please enter your password.');
         }
         try {
+          await verifyAuthAction('login');
           await ensureAppCheckToken();
           await setPersistence(
             auth,
@@ -555,15 +579,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const captcha = await verifyAuthAction('login');
       const data = await apiRequest<{ user: UserProfile; token: string }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify(input),
+        body: JSON.stringify({
+          ...input,
+          ...(captcha.token ? { captchaToken: captcha.token, captchaTokenType: captcha.tokenType } : {}),
+        }),
       });
       setAuthToken(data.token);
       setUser(data.user);
       return data.user;
     },
-    [hydrateVerifiedFirebaseUser]
+    [hydrateVerifiedFirebaseUser, verifyAuthAction]
   );
 
   const sendPasswordReset = useCallback(async (email: string) => {
@@ -576,13 +604,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(`Please wait ${Math.ceil(remaining / 1000)}s before requesting another reset email.`);
     }
     try {
+      await verifyAuthAction('password_reset');
       await ensureAppCheckToken();
       await sendPasswordResetEmail(auth, clean);
       lastResetSentRef.current = Date.now();
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
-  }, []);
+  }, [verifyAuthAction]);
 
   const changePassword = useCallback(async (newPassword: string) => {
     if (ACTIVE_DATA_PROVIDER !== 'firebase') {
@@ -591,12 +620,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const fbUser = auth.currentUser;
     if (!fbUser) throw new Error('You must be signed in to update your password.');
     try {
+      await verifyAuthAction('password_change');
       await ensureAppCheckToken();
       await updateFirebasePassword(fbUser, newPassword);
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
-  }, []);
+  }, [verifyAuthAction]);
 
   const getAuthProviderIds = useCallback((): string[] => {
     if (ACTIVE_DATA_PROVIDER !== 'firebase') return ['password'];
@@ -617,17 +647,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const providers = fbUser.providerData?.map((p) => p.providerId) || [];
     try {
-      await ensureAppCheckToken();
       if (providers.includes('password') && fbUser.email) {
         const pw = options?.password || '';
         if (!pw) {
           throw new Error('Enter your current password to verify your identity.');
         }
+        await ensureAppCheckToken();
         const credential = EmailAuthProvider.credential(fbUser.email, pw);
         await reauthenticateWithCredential(fbUser, credential);
-      } else if (providers.includes('google.com')) {
-        await reauthenticateWithPopup(fbUser, googleProvider);
       } else {
+        // Call popup directly before any async calls so browsers preserve user activation.
         await reauthenticateWithPopup(fbUser, googleProvider);
       }
       await fbUser.getIdToken(true);
@@ -640,7 +669,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error('Google verification window was closed before completing re-authentication.');
       }
       if (msg.includes('auth/user-mismatch')) {
-        throw new Error('Please sign in with the same Google account that owns this Clikzy profile.');
+        throw new Error('Please sign in with the same Google account that owns this TWIBE profile.');
       }
       throw new Error(friendlyAuthError(err));
     }
@@ -733,6 +762,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     if (ACTIVE_DATA_PROVIDER === 'firebase') {
       if (auth.currentUser) {
+        await goOfflineForLogout(auth.currentUser.uid).catch(() => {});
         await dataService.setPresence(auth.currentUser.uid, false).catch(() => {});
       }
       savePendingMeta(null);

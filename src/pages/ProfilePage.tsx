@@ -1,19 +1,20 @@
 import {
   AlertCircle,
   Ban,
+  Bookmark,
   Camera,
   Check,
   CheckCircle2,
   Flag,
-  Image as ImageIcon,
+  FolderPlus,
   Loader2,
   Lock,
   MapPin,
   MessageCircle,
-  Music2,
   Pencil,
-  ShieldCheck,
-  Sparkles,
+  Settings,
+  Trash2,
+  Upload,
   UserMinus,
   X,
 } from 'lucide-react';
@@ -26,24 +27,31 @@ import { ProfileCompletionCard } from '../components/ProfileCompletionCard.tsx';
 import { ReportModal } from '../components/ReportModal.tsx';
 import { SetupNotice } from '../components/SetupNotice.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { formatFriendlyError } from '../utils/formatError.ts';
 import {
   cmToFeetInches,
+  COMPLETION_FIELD_WEIGHT_LABEL,
   feetInchesToCm,
+  GENDER_OPTIONS,
   HEIGHT_MAX_CM,
   HEIGHT_MIN_CM,
   HOBBY_OPTIONS,
   LIFESTYLE_OPTIONS,
   MUSIC_GENRE_OPTIONS,
+  normalizeGender,
+  type GenderValue,
   type HeightUnit,
   type ProfileCompletionFieldKey,
 } from '../constants/profileOptions.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useSocket } from '../context/SocketContext.tsx';
 import { AppLayout } from '../layouts/AppLayout.tsx';
-import { isSafeMediaUrl } from '../services/api.ts';
-import { ACTIVE_DATA_PROVIDER, dataService } from '../services/data/index.ts';
-import type { FollowRequestItem, PostItem, UserProfile } from '../types/index.ts';
+import { dataService } from '../services/data/index.ts';
+import { validateMediaFile } from '../services/media/mediaService.ts';
+import type { FollowRequestItem, PostItem, SavedCollectionItem, UserProfile } from '../types/index.ts';
+import { formatLastActive } from '../utils/presenceFormat.ts';
 import { computeProfileCompletion } from '../utils/profileCompletion.ts';
+import { emitRecommendationsChanged } from '../utils/recommendationEvents.ts';
 
 const USERNAME_FORMAT_RE = /^[a-z0-9_]{3,24}$/;
 type UsernameAvailabilityState = 'idle' | 'same' | 'invalid' | 'checking' | 'available' | 'taken' | 'error';
@@ -54,8 +62,8 @@ function toggleSelection(list: string[], item: string): string[] {
 
 export function ProfilePage() {
   const { username } = useParams<{ username: string }>();
-  const { user: currentUser, health, updateLocalUser, getAuthProviderIds, reauthenticateUser } = useAuth();
-  const { onlineUsers } = useSocket();
+  const { user: currentUser, health, updateLocalUser } = useAuth();
+  const { getUserPresence, watchPresence, ownPresenceConnected, isRtdbConfigured } = useSocket();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -69,16 +77,20 @@ export function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [tab, setTab] = useState<'posts' | 'reposts'>('posts');
+  const initialTab = searchParams.get('tab') === 'saved' ? 'saved' : 'posts';
+  const [tab, setTab] = useState<'posts' | 'reposts' | 'saved'>(initialTab);
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
+  const [collections, setCollections] = useState<SavedCollectionItem[]>([]);
+  const [activeCollectionId, setActiveCollectionId] = useState<string>('');
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [creatingCollection, setCreatingCollection] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
   const [editDisplayName, setEditDisplayName] = useState('');
   const [editUsername, setEditUsername] = useState('');
   const [usernameAvailability, setUsernameAvailability] = useState<UsernameAvailabilityState>('idle');
   const [usernameAvailMsg, setUsernameAvailMsg] = useState('');
-  const [editReauthPassword, setEditReauthPassword] = useState('');
   const [editError, setEditError] = useState('');
   const [editBio, setEditBio] = useState('');
   const [editLocation, setEditLocation] = useState('');
@@ -91,26 +103,39 @@ export function ProfilePage() {
   const [editHeightFeet, setEditHeightFeet] = useState('');
   const [editHeightInches, setEditHeightInches] = useState('');
   const [editLifestyle, setEditLifestyle] = useState<string[]>([]);
+  const [editGender, setEditGender] = useState<GenderValue>('');
   const [focusedField, setFocusedField] = useState<ProfileCompletionFieldKey | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [uploadingCover, setUploadingCover] = useState(false);
+  const [avatarProgress, setAvatarProgress] = useState(0);
+  const [removingAvatar, setRemovingAvatar] = useState(false);
+  const [pendingMedia, setPendingMedia] = useState<{
+    kind: 'avatar';
+    file: File;
+    previewUrl: string;
+  } | null>(null);
+  const [mediaModalError, setMediaModalError] = useState('');
+  const mediaAbortRef = useRef<AbortController | null>(null);
 
   const [socialModal, setSocialModal] = useState<'followers' | 'following' | 'requests' | null>(null);
   const [socialList, setSocialList] = useState<UserProfile[]>([]);
   const [requestsList, setRequestsList] = useState<FollowRequestItem[]>([]);
   const [loadingSocial, setLoadingSocial] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [followAnimKey, setFollowAnimKey] = useState(0);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [reqBusy, setReqBusy] = useState<Record<string, 'accept' | 'reject' | undefined>>({});
 
   const [reportOpen, setReportOpen] = useState(false);
 
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  const coverInputRef = useRef<HTMLInputElement>(null);
   const fieldRefs = useRef<Record<ProfileCompletionFieldKey, HTMLDivElement | null>>({
     country: null,
     hobbies: null,
     musicTaste: null,
     height: null,
     lifestyle: null,
+    gender: null,
   });
 
   const loadProfile = useCallback(async () => {
@@ -140,6 +165,26 @@ export function ProfilePage() {
       setPosts([]);
       return;
     }
+    if (tab === 'saved') {
+      if (!isSelf || !currentUser?.id || !dataService.getSavedPosts) {
+        setPosts([]);
+        return;
+      }
+      setLoadingPosts(true);
+      try {
+        const [savedList, colList] = await Promise.all([
+          dataService.getSavedPosts(currentUser.id, activeCollectionId || undefined),
+          dataService.getSavedCollections ? dataService.getSavedCollections(currentUser.id) : Promise.resolve([]),
+        ]);
+        setPosts(savedList);
+        setCollections(colList);
+      } catch {
+        setPosts([]);
+      } finally {
+        setLoadingPosts(false);
+      }
+      return;
+    }
     setLoadingPosts(true);
     try {
       const list = await dataService.getUserPosts(username, tab, currentUser?.id);
@@ -149,7 +194,7 @@ export function ProfilePage() {
     } finally {
       setLoadingPosts(false);
     }
-  }, [username, tab, currentUser?.id]);
+  }, [username, tab, currentUser?.id, isSelf, activeCollectionId]);
 
   useEffect(() => {
     loadProfile();
@@ -158,6 +203,80 @@ export function ProfilePage() {
   useEffect(() => {
     loadPosts();
   }, [loadPosts]);
+
+  // If viewer switches to someone else's profile, never leave Saved tab active
+  useEffect(() => {
+    if (!loading && !isSelf && tab === 'saved') {
+      setTab('posts');
+    }
+  }, [loading, isSelf, tab]);
+
+  const handleCreateCollection = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.id || !dataService.createSavedCollection || !newCollectionName.trim() || creatingCollection) return;
+    setCreatingCollection(true);
+    try {
+      const created = await dataService.createSavedCollection(currentUser.id, newCollectionName.trim());
+      setCollections((prev) => [...prev, created]);
+      setNewCollectionName('');
+      showToast(`Collection "${created.name}" created`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to create collection.', 'error');
+    } finally {
+      setCreatingCollection(false);
+    }
+  };
+
+  const handleDeleteCollection = async (col: SavedCollectionItem) => {
+    if (!currentUser?.id || !dataService.deleteSavedCollection) return;
+    try {
+      await dataService.deleteSavedCollection(currentUser.id, col.id);
+      setCollections((prev) => prev.filter((c) => c.id !== col.id));
+      if (activeCollectionId === col.id) setActiveCollectionId('');
+      showToast(`Deleted collection "${col.name}"`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete collection.', 'error');
+    }
+  };
+
+  // Real-time relationship listener so Follow / Requested / Following stays exact
+  useEffect(() => {
+    if (!currentUser?.id || !profile?.id || isSelf || !dataService.subscribeToFollowRelationship) {
+      return;
+    }
+    return dataService.subscribeToFollowRelationship(currentUser.id, profile.id, (rel) => {
+      setIsFollowing(rel.isFollowing);
+      setFollowReqStatus(rel.followRequestStatus);
+    });
+  }, [currentUser?.id, profile?.id, isSelf]);
+
+  // Real-time profile counts listener so followers/following stay exact after accept/reject/unfollow
+  useEffect(() => {
+    if (!profile?.id || !dataService.subscribeToUserProfileCounts) return;
+    return dataService.subscribeToUserProfileCounts(profile.id, (counts) => {
+      setProfile((prev) =>
+        prev && prev.id === profile.id
+          ? {
+              ...prev,
+              followersCount: counts.followersCount,
+              followingCount: counts.followingCount,
+              postsCount: counts.postsCount,
+            }
+          : prev
+      );
+    });
+  }, [profile?.id]);
+
+  // Live incoming follow requests subscription while the requests modal is open
+  useEffect(() => {
+    if (socialModal !== 'requests' || !isSelf || !profile?.id || !dataService.subscribeToFollowRequests) {
+      return;
+    }
+    return dataService.subscribeToFollowRequests(profile.id, (list) => {
+      setRequestsList(list);
+      setLoadingSocial(false);
+    });
+  }, [socialModal, isSelf, profile?.id]);
 
   const openSocialModal = async (kind: 'followers' | 'following' | 'requests') => {
     if (!profile) return;
@@ -192,25 +311,20 @@ export function ProfilePage() {
   };
 
   const handleRespondRequest = async (req: FollowRequestItem, action: 'accept' | 'reject') => {
-    if (!currentUser || !dataService.respondToFollowRequest) return;
+    if (!currentUser || !dataService.respondToFollowRequest || reqBusy[req.id]) return;
+    setReqBusy((prev) => ({ ...prev, [req.id]: action }));
     try {
       await dataService.respondToFollowRequest(currentUser, req.fromId, action);
       setRequestsList((prev) => prev.filter((r) => r.id !== req.id));
-      if (action === 'accept') {
-        setProfile((prev) => (prev ? { ...prev, followersCount: prev.followersCount + 1 } : prev));
-      }
-      showToast(action === 'accept' ? `Accepted @${req.fromUsername}` : 'Request declined', 'success');
+      showToast(action === 'accept' ? `Accepted @${req.fromUsername}` : `Rejected @${req.fromUsername}`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to update request.', 'error');
+      showToast(formatFriendlyError(err, 'Unable to update request.'), 'error');
+    } finally {
+      setReqBusy((prev) => ({ ...prev, [req.id]: undefined }));
     }
   };
 
   const completion = useMemo(() => computeProfileCompletion(profile), [profile]);
-
-  const usesPasswordAuth = useMemo(() => {
-    if (ACTIVE_DATA_PROVIDER !== 'firebase') return true;
-    return getAuthProviderIds().includes('password');
-  }, [getAuthProviderIds, editOpen]);
 
   const normalizedEditUsername = editUsername.trim().toLowerCase();
   const currentProfileUsername = (profile?.username || '').toLowerCase();
@@ -223,7 +337,6 @@ export function ProfilePage() {
       setEditUsername(profile.username);
       setUsernameAvailability('same');
       setUsernameAvailMsg('');
-      setEditReauthPassword('');
       setEditError('');
       setEditBio(profile.bio || '');
       setEditLocation(profile.location || '');
@@ -244,8 +357,21 @@ export function ProfilePage() {
         setEditHeightInches('');
       }
       setEditLifestyle(profile.lifestylePreferences || []);
+      setEditGender(normalizeGender(profile.gender));
       setFocusedField(focus || null);
       setEditOpen(true);
+
+      // Re-fetch owner-only profile if gender wasn't hydrated yet so saved selection always appears
+      if (isSelf && currentUser?.id && profile.gender === undefined && dataService.getCurrentUserProfile) {
+        dataService
+          .getCurrentUserProfile(currentUser.id)
+          .then((fresh) => {
+            if (!fresh) return;
+            setProfile((prev) => (prev && prev.id === fresh.id ? { ...prev, ...fresh } : prev));
+            setEditGender(normalizeGender(fresh.gender));
+          })
+          .catch(() => {});
+      }
 
       if (focus) {
         window.setTimeout(() => {
@@ -253,7 +379,7 @@ export function ProfilePage() {
         }, 120);
       }
     },
-    [profile]
+    [profile, isSelf, currentUser?.id]
   );
 
   // Close Edit Profile modal on Escape when idle
@@ -334,7 +460,7 @@ export function ProfilePage() {
     if (searchParams.get('edit') === 'profile') {
       const rawFocus = searchParams.get('focus') as ProfileCompletionFieldKey | null;
       const validFocus: ProfileCompletionFieldKey | undefined =
-        rawFocus && ['country', 'hobbies', 'musicTaste', 'height', 'lifestyle'].includes(rawFocus)
+        rawFocus && ['country', 'hobbies', 'musicTaste', 'height', 'lifestyle', 'gender'].includes(rawFocus)
           ? rawFocus
           : undefined;
       openEditModal(validFocus);
@@ -377,15 +503,9 @@ export function ProfilePage() {
       setEditError('Username must be 3–24 characters using lowercase letters, numbers, or underscores.');
       return;
     }
-    if (isUsernameChanged) {
-      if (usernameAvailability !== 'available') {
-        setEditError('Please choose an available username before saving.');
-        return;
-      }
-      if (usesPasswordAuth && !editReauthPassword.trim()) {
-        setEditError('Enter your current password to confirm your username change.');
-        return;
-      }
+    if (isUsernameChanged && usernameAvailability !== 'available') {
+      setEditError('Please choose an available username before saving.');
+      return;
     }
 
     let computedHeightCm: number | null = null;
@@ -419,7 +539,6 @@ export function ProfilePage() {
         if (!dataService.changeUsername) {
           throw new Error('Username editing is unavailable right now.');
         }
-        await reauthenticateUser(usesPasswordAuth ? { password: editReauthPassword } : undefined);
         const usernameRes = await dataService.changeUsername(
           currentUser.id,
           profile.username,
@@ -446,14 +565,15 @@ export function ProfilePage() {
         heightCm: computedHeightCm,
         heightUnit: editHeightUnit,
         lifestylePreferences: editLifestyle,
+        gender: editGender,
       });
       const finalUser: UserProfile = { ...updated, username: latestUsername };
       setProfile(finalUser);
       updateLocalUser(finalUser);
-      setEditReauthPassword('');
       setEditError('');
       setEditOpen(false);
       setFocusedField(null);
+      emitRecommendationsChanged('profile_updated');
 
       const nextCompletion = computeProfileCompletion(finalUser);
       if (isUsernameChanged) {
@@ -462,7 +582,7 @@ export function ProfilePage() {
       } else {
         showToast(
           nextCompletion.isComplete
-            ? 'Profile 100% complete — Clikzy Filters unlocked!'
+            ? 'Profile 100% complete — Filters unlocked!'
             : `Profile updated (${nextCompletion.percentage}% complete)`,
           'success'
         );
@@ -476,37 +596,86 @@ export function ProfilePage() {
     }
   };
 
-  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    return () => {
+      mediaAbortRef.current?.abort();
+      if (pendingMedia?.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl);
+    };
+  }, [pendingMedia?.previewUrl]);
+
+  const closeMediaPreview = () => {
+    if (uploadingAvatar) {
+      mediaAbortRef.current?.abort();
+      return;
+    }
+    if (pendingMedia?.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl);
+    setPendingMedia(null);
+    setMediaModalError('');
+  };
+
+  const handleAvatarSelect = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !currentUser) return;
-    setUploadingAvatar(true);
     try {
-      const updated = await dataService.uploadAvatar(currentUser.id, file);
+      validateMediaFile(file, 'profile', 'image');
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Please select a valid image (max 8 MB).'), 'error');
+      return;
+    }
+    if (pendingMedia?.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl);
+    setMediaModalError('');
+    setPendingMedia({ kind: 'avatar', file, previewUrl: URL.createObjectURL(file) });
+  };
+
+  const handleConfirmPendingMedia = async () => {
+    if (!pendingMedia || !currentUser) return;
+    setMediaModalError('');
+    const controller = new AbortController();
+    mediaAbortRef.current = controller;
+
+    setUploadingAvatar(true);
+    setAvatarProgress(4);
+
+    try {
+      const updated = await dataService.uploadAvatar(
+        currentUser.id,
+        pendingMedia.file,
+        (pct) => setAvatarProgress(Math.max(4, Math.min(100, Math.round(pct)))),
+        { signal: controller.signal }
+      );
       setProfile(updated);
       updateLocalUser(updated);
+      URL.revokeObjectURL(pendingMedia.previewUrl);
+      setPendingMedia(null);
       showToast('Profile picture updated', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to upload avatar.', 'error');
+      if (controller.signal.aborted) {
+        setMediaModalError('Upload canceled.');
+        showToast('Upload canceled', 'info');
+      } else {
+        const msg = formatFriendlyError(err, 'Unable to upload avatar.');
+        setMediaModalError(msg);
+      }
     } finally {
+      mediaAbortRef.current = null;
       setUploadingAvatar(false);
-      e.target.value = '';
+      setAvatarProgress(0);
     }
   };
 
-  const handleCoverUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !currentUser || !dataService.uploadCoverImage) return;
-    setUploadingCover(true);
+  const handleAvatarRemove = async () => {
+    if (!currentUser || !profile?.avatarUrl || removingAvatar || !dataService.removeAvatar) return;
+    setRemovingAvatar(true);
     try {
-      const updated = await dataService.uploadCoverImage(currentUser.id, file);
+      const updated = await dataService.removeAvatar(currentUser.id);
       setProfile(updated);
       updateLocalUser(updated);
-      showToast('Cover image updated', 'success');
+      showToast('Profile picture removed', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to upload cover image.', 'error');
+      showToast(formatFriendlyError(err, 'Unable to remove profile picture.'), 'error');
     } finally {
-      setUploadingCover(false);
-      e.target.value = '';
+      setRemovingAvatar(false);
     }
   };
 
@@ -515,27 +684,32 @@ export function ProfilePage() {
       navigate('/welcome');
       return;
     }
-    if (!profile) return;
+    if (!profile || followBusy) return;
+    setFollowBusy(true);
     try {
       const res = await dataService.toggleFollow(currentUser, profile.id, profile.isPrivate);
       setIsFollowing(res.isFollowing);
       setFollowReqStatus(res.requestStatus || 'none');
+      setFollowAnimKey((k) => k + 1);
       setProfile((prev) => (prev ? { ...prev, followersCount: res.followersCount } : prev));
       showToast(
         res.requestStatus === 'pending'
           ? `Follow request sent to @${profile.username}`
           : res.isFollowing
             ? `Following @${profile.username}`
-            : `Updated follow status`,
+            : `Unfollowed @${profile.username}`,
         'success'
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update follow state.', 'error');
+    } finally {
+      setFollowBusy(false);
     }
   };
 
   const handleToggleBlock = async () => {
-    if (!currentUser || !profile) return;
+    if (!currentUser || !profile || blockBusy) return;
+    setBlockBusy(true);
     try {
       if (isBlockedByMe && dataService.unblockUser) {
         await dataService.unblockUser(currentUser.id, profile.id);
@@ -550,6 +724,8 @@ export function ProfilePage() {
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update block state.', 'error');
+    } finally {
+      setBlockBusy(false);
     }
   };
 
@@ -562,7 +738,29 @@ export function ProfilePage() {
     navigate(`/messages?peer=${profile.id}`);
   };
 
-  const liveOnline = profile ? onlineUsers.has(profile.id) || profile.isOnline : false;
+  const [presenceTick, setPresenceTick] = useState(() => Date.now());
+  const viewedProfileId = profile?.id || null;
+
+  useEffect(() => {
+    if (!viewedProfileId || isSelf) return;
+    return watchPresence(viewedProfileId);
+  }, [viewedProfileId, isSelf, watchPresence]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setPresenceTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const viewedPresence = getUserPresence(viewedProfileId);
+  const liveOnline = profile
+    ? isSelf
+      ? isRtdbConfigured && ownPresenceConnected
+      : viewedPresence.state === 'online'
+    : false;
+  const profileLastActive =
+    !isSelf && viewedPresence.state === 'offline'
+      ? formatLastActive(viewedPresence.lastSeen, presenceTick)
+      : null;
   const hidePrivateContent = Boolean(
     profile && !isSelf && (isBlockedByMe || hasBlockedMe || (profile.isPrivate && !isFollowing))
   );
@@ -596,48 +794,21 @@ export function ProfilePage() {
           </div>
         ) : (
           <>
-            <section className="liquid-surface overflow-hidden rounded-3xl">
-              {/* Cover Image Banner */}
-              <div className="relative h-36 w-full bg-gradient-to-br from-[#0e1726] via-[#1a2c4d] to-[#0f243a] dark:from-[#121212] dark:via-[#181818] dark:to-[#0a0a0a] sm:h-44">
-                {profile.coverImageUrl && isSafeMediaUrl(profile.coverImageUrl) && (
-                  <img
-                    src={profile.coverImageUrl}
-                    alt="Profile cover"
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                )}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/15" />
-                {isSelf && (
-                  <>
-                    <input
-                      ref={coverInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="hidden"
-                      onChange={handleCoverUpload}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => coverInputRef.current?.click()}
-                      disabled={uploadingCover}
-                      className="absolute right-3 top-3 inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 bg-black/45 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-black/65 disabled:opacity-60"
-                    >
-                      {uploadingCover ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ImageIcon className="h-3.5 w-3.5" />
-                      )}
-                      {profile.coverImageUrl ? 'Change cover' : 'Add cover'}
-                    </button>
-                  </>
-                )}
-              </div>
-
+            <section className="liquid-surface relative overflow-hidden rounded-3xl">
+              {isSelf && (
+                <Link
+                  to="/settings"
+                  aria-label="Open Settings"
+                  title="Settings"
+                  className="liquid-btn-secondary absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-primary)] transition-transform hover:scale-[1.03] active:scale-95 sm:right-5 sm:top-5"
+                >
+                  <Settings className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                </Link>
+              )}
               <div className="p-5 sm:p-7">
-                <div className="-mt-14 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                   <div className="relative w-fit">
-                    <div className="rounded-full border-4 border-[var(--canvas)] bg-[var(--canvas)]">
+                    <div className="rounded-full border-2 border-[var(--glass-border-strong)] bg-[var(--canvas)]">
                       <Avatar
                         src={profile.avatarUrl}
                         name={profile.displayName}
@@ -653,7 +824,7 @@ export function ProfilePage() {
                           type="file"
                           accept="image/jpeg,image/png,image/webp,image/gif"
                           className="hidden"
-                          onChange={handleAvatarUpload}
+                          onChange={handleAvatarSelect}
                         />
                         <button
                           type="button"
@@ -696,9 +867,13 @@ export function ProfilePage() {
                         {!isBlockedByMe && !hasBlockedMe && (
                           <>
                             <button
+                              key={followAnimKey}
                               type="button"
+                              disabled={followBusy}
                               onClick={handleToggleFollow}
-                              className={`h-9 rounded-full px-4 text-xs font-semibold transition-colors whitespace-nowrap ${
+                              className={`h-9 min-w-[96px] rounded-full px-4 text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
+                                followAnimKey > 0 ? 'animate-follow-pop' : ''
+                              } ${
                                 isFollowing || followReqStatus === 'pending'
                                   ? 'liquid-btn-secondary'
                                   : 'liquid-btn-contrast'
@@ -724,10 +899,11 @@ export function ProfilePage() {
                         )}
                         <button
                           type="button"
+                          disabled={blockBusy}
                           onClick={handleToggleBlock}
                           aria-label={isBlockedByMe ? 'Unblock user' : 'Block user'}
                           title={isBlockedByMe ? 'Unblock' : 'Block'}
-                          className="liquid-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium hover:text-[var(--danger)]"
+                          className="liquid-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium hover:text-[var(--danger)] disabled:opacity-50"
                         >
                           <Ban className="h-3.5 w-3.5" />
                           {isBlockedByMe ? 'Unblock' : 'Block'}
@@ -763,7 +939,20 @@ export function ProfilePage() {
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-sm text-[var(--text-muted)]">@{profile.username}</p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-[var(--text-muted)]">
+                    <span>@{profile.username}</span>
+                    {!isSelf && liveOnline ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--success)]">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--success)]"
+                        />
+                        Online
+                      </span>
+                    ) : !isSelf && profileLastActive ? (
+                      <span className="text-xs text-[var(--text-secondary)]">{profileLastActive}</span>
+                    ) : null}
+                  </div>
                   {(profile.country || profile.location) && (
                     <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                       <MapPin className="h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -778,59 +967,7 @@ export function ProfilePage() {
                   </p>
                 )}
 
-                {/* Public Hobbies & Music Taste (NEVER displays DOB, Height, or Lifestyle Preferences) */}
-                {((profile.hobbies && profile.hobbies.length > 0) ||
-                  (profile.musicTaste && profile.musicTaste.length > 0)) && (
-                  <div className="mt-4 space-y-2.5">
-                    {profile.hobbies && profile.hobbies.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                          <Sparkles className="h-3 w-3" />
-                          Hobbies
-                        </span>
-                        {profile.hobbies.map((hobby) => (
-                          <span
-                            key={hobby}
-                            className="rounded-full border border-[var(--divider)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-primary)]"
-                          >
-                            {hobby}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {profile.musicTaste && profile.musicTaste.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                          <Music2 className="h-3 w-3" />
-                          Music
-                        </span>
-                        {profile.musicTaste.map((genre) => (
-                          <span
-                            key={genre}
-                            className="rounded-full border border-[var(--divider)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-primary)]"
-                          >
-                            {genre}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {profile.interests && profile.interests.length > 0 && (
-                  <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[var(--accent)]">
-                    {profile.interests.map((interest, idx) => (
-                      <span key={interest} className="inline-flex items-center gap-2">
-                        <span>{interest}</span>
-                        {idx < profile.interests.length - 1 && (
-                          <span aria-hidden="true" className="text-[var(--text-muted)]">
-                            ·
-                          </span>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                {/* Hobbies, music taste, interests, DOB, height, and lifestyle preferences stay hidden from public profiles */}
 
                 <div className="mt-5 flex flex-wrap items-center gap-5 border-t border-[var(--divider)] pt-4 text-sm tabular-nums">
                   <div>
@@ -908,7 +1045,84 @@ export function ProfilePage() {
                   >
                     Reposts
                   </button>
+                  {isSelf && dataService.getSavedPosts && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('saved')}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                        tab === 'saved'
+                          ? 'liquid-segmented-active'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Bookmark className="h-3.5 w-3.5" />
+                      Saved
+                    </button>
+                  )}
                 </div>
+
+                {isSelf && tab === 'saved' && (
+                  <div className="liquid-surface space-y-3 rounded-3xl p-4 sm:p-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveCollectionId('')}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                          activeCollectionId === ''
+                            ? 'bg-[var(--accent)] text-[var(--text-on-accent)]'
+                            : 'bg-[var(--hover-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        All saved
+                      </button>
+                      {collections.map((col) => (
+                        <div key={col.id} className="inline-flex items-center">
+                          <button
+                            type="button"
+                            onClick={() => setActiveCollectionId(col.id)}
+                            className={`rounded-l-full py-1.5 pl-3.5 pr-2 text-xs font-semibold transition-colors ${
+                              activeCollectionId === col.id
+                                ? 'bg-[var(--accent)] text-[var(--text-on-accent)]'
+                                : 'bg-[var(--hover-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {col.name} <span className="opacity-70 tabular-nums">({col.postCount})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCollection(col)}
+                            aria-label={`Delete collection ${col.name}`}
+                            className={`rounded-r-full py-1.5 pl-1 pr-2.5 text-xs transition-colors ${
+                              activeCollectionId === col.id
+                                ? 'bg-[var(--accent)] text-[var(--text-on-accent)]/80 hover:text-[var(--text-on-accent)]'
+                                : 'bg-[var(--hover-bg)] text-[var(--text-muted)] hover:text-[var(--danger)]'
+                            }`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <form onSubmit={handleCreateCollection} className="flex max-w-sm items-center gap-2">
+                      <FolderPlus className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                      <input
+                        type="text"
+                        value={newCollectionName}
+                        onChange={(e) => setNewCollectionName(e.target.value)}
+                        maxLength={40}
+                        placeholder="New collection name..."
+                        className="liquid-input h-9 min-w-0 flex-1 rounded-full px-3.5 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={creatingCollection || !newCollectionName.trim()}
+                        className="liquid-btn-secondary inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-xs font-semibold disabled:opacity-40"
+                      >
+                        Create
+                      </button>
+                    </form>
+                  </div>
+                )}
 
                 {loadingPosts ? (
                   <div className="flex justify-center py-10">
@@ -916,7 +1130,13 @@ export function ProfilePage() {
                   </div>
                 ) : posts.length === 0 ? (
                   <div className="liquid-surface rounded-3xl p-10 text-center text-sm text-[var(--text-secondary)]">
-                    {tab === 'posts' ? 'No posts yet.' : 'No reposts yet.'}
+                    {tab === 'posts'
+                      ? 'No posts yet.'
+                      : tab === 'reposts'
+                        ? 'No reposts yet.'
+                        : activeCollectionId
+                          ? 'No saved posts in this collection yet.'
+                          : 'No saved posts yet. Tap the bookmark icon on any post to save it here.'}
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -924,7 +1144,29 @@ export function ProfilePage() {
                       <PostCard
                         key={`${tab}-${post.id}`}
                         post={post}
-                        onPostUpdated={(u) => setPosts((prev) => prev.map((p) => (p.id === u.id ? u : p)))}
+                        onPostUpdated={(u) => {
+                          if (tab === 'saved' && u.isSaved === false) {
+                            setPosts((prev) => prev.filter((p) => p.id !== u.id));
+                            return;
+                          }
+                          if (tab === 'saved' && activeCollectionId && !(u.savedCollectionIds || []).includes(activeCollectionId)) {
+                            setPosts((prev) => prev.filter((p) => p.id !== u.id));
+                            return;
+                          }
+                          setPosts((prev) => {
+                            const updated = prev.map((p) => (p.id === u.id ? u : p));
+                            if (tab === 'posts') {
+                              return [...updated].sort((a, b) => {
+                                if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
+                                if (a.isPinned && b.isPinned) {
+                                  return Date.parse(b.pinnedAt || b.createdAt) - Date.parse(a.pinnedAt || a.createdAt);
+                                }
+                                return Date.parse(b.createdAt) - Date.parse(a.createdAt);
+                              });
+                            }
+                            return updated;
+                          });
+                        }}
                         onPostDeleted={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
                       />
                     ))}
@@ -970,41 +1212,55 @@ export function ProfilePage() {
                 requestsList.length === 0 ? (
                   <p className="py-8 text-center text-xs text-[var(--text-muted)]">No pending follow requests.</p>
                 ) : (
-                  requestsList.map((req) => (
-                    <div key={req.id} className="flex items-center justify-between gap-3 py-1.5">
-                      <Link
-                        to={`/profile/${req.fromUsername}`}
-                        onClick={() => setSocialModal(null)}
-                        className="flex min-w-0 items-center gap-2.5"
-                      >
-                        <Avatar src={req.fromAvatarUrl} name={req.fromDisplayName} size="sm" />
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                            {req.fromDisplayName}
-                          </p>
-                          <p className="truncate text-[11px] text-[var(--text-muted)]">@{req.fromUsername}</p>
+                  requestsList.map((req) => {
+                    const busyAction = reqBusy[req.id];
+                    const isBusy = Boolean(busyAction);
+                    return (
+                      <div key={req.id} className="flex items-center justify-between gap-3 py-1.5">
+                        <Link
+                          to={`/profile/${req.fromUsername}`}
+                          onClick={() => setSocialModal(null)}
+                          className="flex min-w-0 items-center gap-2.5"
+                        >
+                          <Avatar src={req.fromAvatarUrl} name={req.fromDisplayName} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                              {req.fromDisplayName}
+                            </p>
+                            <p className="truncate text-[11px] text-[var(--text-muted)]">@{req.fromUsername}</p>
+                          </div>
+                        </Link>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespondRequest(req, 'accept')}
+                            className="liquid-btn-contrast inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
+                          >
+                            {busyAction === 'accept' ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Check className="h-3 w-3" />
+                            )}
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespondRequest(req, 'reject')}
+                            className="liquid-btn-secondary inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-semibold whitespace-nowrap hover:text-[var(--danger)] disabled:opacity-50"
+                          >
+                            {busyAction === 'reject' ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <X className="h-3 w-3" />
+                            )}
+                            Reject
+                          </button>
                         </div>
-                      </Link>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleRespondRequest(req, 'accept')}
-                          className="liquid-btn-contrast inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] font-semibold"
-                        >
-                          <Check className="h-3 w-3" />
-                          Accept
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRespondRequest(req, 'reject')}
-                          aria-label="Decline request"
-                          className="liquid-btn-secondary flex h-8 w-8 items-center justify-center rounded-full"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )
               ) : socialList.length === 0 ? (
                 <p className="py-8 text-center text-xs text-[var(--text-muted)]">No {socialModal} yet.</p>
@@ -1079,29 +1335,64 @@ export function ProfilePage() {
 
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 sm:px-6">
               {/* Profile Picture */}
-              <div className="flex items-center gap-4">
-                <Avatar
-                  src={profile?.avatarUrl}
-                  name={editDisplayName || profile?.displayName || 'User'}
-                  size="lg"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[var(--text-primary)]">Profile picture</p>
-                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">JPG, PNG, WebP, or GIF</p>
+              <div className="space-y-3 rounded-2xl border border-[var(--divider)] bg-[var(--surface-subtle)] p-3.5">
+                <div className="flex flex-wrap items-center gap-3.5">
+                  <Avatar
+                    src={profile?.avatarUrl}
+                    name={editDisplayName || profile?.displayName || 'User'}
+                    size="lg"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">Profile picture</p>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      JPG, PNG, WebP, or GIF · Max 8 MB
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={uploadingAvatar || removingAvatar || savingProfile}
+                        onClick={() => avatarInputRef.current?.click()}
+                        className="liquid-btn-secondary inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
+                      >
+                        {uploadingAvatar ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : profile?.avatarUrl ? (
+                          <Camera className="h-3.5 w-3.5" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        {uploadingAvatar
+                          ? `Uploading ${avatarProgress}%`
+                          : profile?.avatarUrl
+                            ? 'Change photo'
+                            : 'Upload photo'}
+                      </button>
+                      {profile?.avatarUrl && (
+                        <button
+                          type="button"
+                          disabled={uploadingAvatar || removingAvatar || savingProfile}
+                          onClick={handleAvatarRemove}
+                          className="liquid-btn-secondary inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                        >
+                          {removingAvatar ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={uploadingAvatar || savingProfile}
-                  onClick={() => avatarInputRef.current?.click()}
-                  className="liquid-btn-secondary inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold disabled:opacity-50"
-                >
-                  {uploadingAvatar ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Camera className="h-3.5 w-3.5" />
-                  )}
-                  {uploadingAvatar ? 'Uploading...' : 'Change photo'}
-                </button>
+                {uploadingAvatar && avatarProgress > 0 && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--hover-bg)]" role="progressbar" aria-valuenow={avatarProgress} aria-valuemin={0} aria-valuemax={100}>
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
+                      style={{ width: `${avatarProgress}%` }}
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1174,39 +1465,10 @@ export function ProfilePage() {
                 </p>
 
                 {isUsernameChanged && (
-                  <div className="liquid-inset mt-3 space-y-2.5 rounded-2xl p-3.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                      <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
-                      Verify your identity to change username
-                    </div>
-                    {usesPasswordAuth ? (
-                      <div>
-                        <label
-                          htmlFor="edit-profile-reauth-pw"
-                          className="mb-1.5 block text-[11px] text-[var(--text-secondary)]"
-                        >
-                          Enter your current password to confirm this username change.
-                        </label>
-                        <input
-                          id="edit-profile-reauth-pw"
-                          type="password"
-                          value={editReauthPassword}
-                          onChange={(e) => setEditReauthPassword(e.target.value)}
-                          autoComplete="current-password"
-                          placeholder="Current password"
-                          className="liquid-input h-10 w-full rounded-xl px-3.5 text-sm"
-                        />
-                      </div>
-                    ) : (
-                      <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        You will be asked to quickly confirm your Google account when clicking Save Changes.
-                      </p>
-                    )}
-                    <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                      Your Clikzy account ID stays unchanged. Authored posts, recent comments, reposts, stories, pending
-                      follow requests, and notifications update automatically.
-                    </p>
-                  </div>
+                  <p className="liquid-inset mt-3 rounded-2xl px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    Your account ID stays unchanged. Authored posts, recent comments, reposts, pending
+                    follow requests, and notifications update automatically.
+                  </p>
                 )}
               </div>
 
@@ -1226,10 +1488,10 @@ export function ProfilePage() {
 
               <div className="border-t border-[var(--divider)] pt-4">
                 <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  Profile Completion Fields (20% each)
+                  Profile Completion Fields ({COMPLETION_FIELD_WEIGHT_LABEL} each)
                 </p>
                 <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                  All 5 fields are optional. Complete all 5 to reach 100% and unlock Clikzy Filters.
+                  All 6 fields are optional and equally weighted. Complete all 6 to reach 100% and unlock Filters.
                 </p>
               </div>
 
@@ -1244,7 +1506,7 @@ export function ProfilePage() {
               >
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-[var(--text-primary)]">Country / Location</label>
-                  <span className="text-[11px] text-[var(--text-muted)]">Public · 20%</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Public · {COMPLETION_FIELD_WEIGHT_LABEL}</span>
                 </div>
                 <CountrySelector
                   label="Select your country"
@@ -1265,7 +1527,7 @@ export function ProfilePage() {
               >
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-[var(--text-primary)]">Hobbies</label>
-                  <span className="text-[11px] text-[var(--text-muted)]">Public · 20%</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Private · {COMPLETION_FIELD_WEIGHT_LABEL}</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {HOBBY_OPTIONS.map((hobby) => {
@@ -1300,7 +1562,7 @@ export function ProfilePage() {
               >
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-[var(--text-primary)]">Music Taste</label>
-                  <span className="text-[11px] text-[var(--text-muted)]">Public · 20%</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Private · {COMPLETION_FIELD_WEIGHT_LABEL}</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {MUSIC_GENRE_OPTIONS.map((genre) => {
@@ -1339,7 +1601,7 @@ export function ProfilePage() {
                     Height
                   </label>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-[var(--text-muted)]">Private · 20%</span>
+                    <span className="text-[11px] text-[var(--text-muted)]">Private · {COMPLETION_FIELD_WEIGHT_LABEL}</span>
                     <div className="liquid-segmented flex items-center rounded-full p-0.5 text-[11px]">
                       <button
                         type="button"
@@ -1446,7 +1708,7 @@ export function ProfilePage() {
                     <Lock className="h-3 w-3 text-[var(--text-muted)]" />
                     Lifestyle Preferences
                   </label>
-                  <span className="text-[11px] text-[var(--text-muted)]">Private · 20%</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">Private · {COMPLETION_FIELD_WEIGHT_LABEL}</span>
                 </div>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   Never shown publicly. Stored privately and used only for discovery matching.
@@ -1467,6 +1729,59 @@ export function ProfilePage() {
                         }`}
                       >
                         {item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6. Gender (Strictly Private) */}
+              <div
+                ref={(el) => {
+                  fieldRefs.current.gender = el;
+                }}
+                className={`space-y-2 rounded-2xl transition-all ${
+                  focusedField === 'gender' ? 'p-3 ring-1 ring-[var(--accent)] bg-[var(--surface-subtle)]' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Lock className="h-3 w-3 text-[var(--text-muted)]" />
+                    Gender
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    {editGender && (
+                      <button
+                        type="button"
+                        onClick={() => setEditGender('')}
+                        className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <span className="text-[11px] text-[var(--text-muted)]">Private · {COMPLETION_FIELD_WEIGHT_LABEL}</span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Never shown publicly. Selecting “Prefer not to say” counts toward profile completion.
+                </p>
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Gender">
+                  {GENDER_OPTIONS.map((opt) => {
+                    const selected = editGender === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setEditGender(opt.value)}
+                        className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                          selected
+                            ? 'border-transparent bg-[var(--accent)] text-[var(--text-on-accent)]'
+                            : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--hover-bg)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {opt.label}
                       </button>
                     );
                   })}
@@ -1507,9 +1822,7 @@ export function ProfilePage() {
                 disabled={
                   savingProfile ||
                   !normalizedEditUsername ||
-                  (isUsernameChanged &&
-                    (usernameAvailability !== 'available' ||
-                      (usesPasswordAuth && !editReauthPassword.trim())))
+                  (isUsernameChanged && usernameAvailability !== 'available')
                 }
                 className="liquid-btn-primary inline-flex h-10 items-center gap-1.5 rounded-full px-5 text-xs font-semibold disabled:opacity-50"
               >
@@ -1518,6 +1831,103 @@ export function ProfilePage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Avatar Preview & Confirm Modal */}
+      {pendingMedia && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-[var(--scrim)] p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preview profile picture"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !uploadingAvatar) {
+              closeMediaPreview();
+            }
+          }}
+        >
+          <div className="liquid-modal animate-sheet-up sm:animate-glass-in w-full max-w-md space-y-4 rounded-t-[28px] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:rounded-[28px] sm:p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                Preview profile picture
+              </h2>
+              <button
+                type="button"
+                disabled={uploadingAvatar}
+                onClick={closeMediaPreview}
+                aria-label="Close"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-3 py-4">
+              <div className="h-36 w-36 overflow-hidden rounded-full border-4 border-[var(--glass-border-strong)] bg-[var(--surface-subtle)] shadow-lg">
+                <img
+                  src={pendingMedia.previewUrl}
+                  alt="Profile picture preview"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <p className="text-xs text-[var(--text-muted)]">
+                JPG, PNG, WebP, or GIF · Max 8 MB
+              </p>
+            </div>
+
+            {uploadingAvatar && (
+              <div className="space-y-1.5 rounded-2xl border border-[var(--divider)] bg-[var(--surface-subtle)] p-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Uploading... {avatarProgress}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => mediaAbortRef.current?.abort()}
+                    className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                  >
+                    Cancel upload
+                  </button>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--hover-bg)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
+                    style={{ width: `${avatarProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {mediaModalError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{mediaModalError}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={closeMediaPreview}
+                className="liquid-btn-secondary inline-flex h-10 items-center rounded-full px-4 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={uploadingAvatar}
+                onClick={() => void handleConfirmPendingMedia()}
+                className="liquid-btn-primary inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-semibold disabled:opacity-50"
+              >
+                {uploadingAvatar && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {uploadingAvatar ? 'Saving...' : 'Save photo'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

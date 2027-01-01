@@ -39,7 +39,7 @@ export function ReportModal({ targetType, targetId, targetLabel, onClose }: Repo
         reason,
         details: details.trim(),
       });
-      showToast('Report submitted. Thank you for keeping CLICKSY safe.', 'success');
+      showToast('Report submitted. Thank you for helping keep the community safe.', 'success');
       onClose();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to submit report.', 'error');

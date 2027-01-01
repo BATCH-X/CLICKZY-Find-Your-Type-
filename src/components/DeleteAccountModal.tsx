@@ -194,7 +194,7 @@ export function DeleteAccountModal({ open, onClose, onDeleted }: DeleteAccountMo
         {step === 1 && (
           <div className="mt-5 space-y-4">
             <div className="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--text-primary)]">
-              This action is <strong className="font-semibold text-[var(--danger)]">permanent and irreversible</strong>. Once completed, your Clikzy account cannot be recovered and you will be signed out immediately.
+              This action is <strong className="font-semibold text-[var(--danger)]">permanent and irreversible</strong>. Once completed, your account cannot be recovered and you will be signed out immediately.
             </div>
 
             <div>
@@ -348,7 +348,7 @@ export function DeleteAccountModal({ open, onClose, onDeleted }: DeleteAccountMo
                 className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger)]"
               />
               <span>
-                I understand that deleting my Clikzy account is permanent and cannot be undone.
+                I understand that deleting my account is permanent and cannot be undone.
               </span>
             </label>
 

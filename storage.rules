@@ -1,0 +1,116 @@
+rules_version = '2';
+
+// CLICKSY Firebase Storage Security Rules
+// Enforce strict authentication, ownership, path boundaries, MIME types, and size limits.
+// Deploy via Firebase Console -> Storage -> Rules (or `firebase deploy --only storage`).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid is string && request.auth.uid.size() > 0;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isSafeImage() {
+      return request.resource != null
+        && request.resource.contentType is string
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif)');
+    }
+
+    function isSafeVideo() {
+      return request.resource != null
+        && request.resource.contentType is string
+        && request.resource.contentType.matches('video/(mp4|webm|quicktime)');
+    }
+
+    function isSafeAudio() {
+      return request.resource != null
+        && request.resource.contentType is string
+        && request.resource.contentType.matches('audio/(webm|mp4|x-m4a|m4a|ogg|mpeg|wav|aac)');
+    }
+
+    function isSafeFileName(fileName) {
+      return fileName.size() > 0
+        && fileName.size() <= 160
+        && fileName.matches('^[a-zA-Z0-9._\\-]+$');
+    }
+
+    // Profile pictures & cover banners: users/{userId}/profile/{fileName}
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(userId)
+        && isSafeFileName(fileName)
+        && isSafeImage()
+        && request.resource.size <= 8 * 1024 * 1024;
+      allow delete: if isOwner(userId);
+    }
+
+    // Post photos, videos, & video thumbnails: users/{userId}/posts/{fileName}
+    match /users/{userId}/posts/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(userId)
+        && isSafeFileName(fileName)
+        && (
+          (isSafeImage() && request.resource.size <= 12 * 1024 * 1024)
+          || (isSafeVideo() && request.resource.size <= 50 * 1024 * 1024)
+        );
+      allow delete: if isOwner(userId);
+    }
+
+    // 24h Story photos, videos, & thumbnails: users/{userId}/stories/{fileName}
+    match /users/{userId}/stories/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(userId)
+        && isSafeFileName(fileName)
+        && (
+          (isSafeImage() && request.resource.size <= 12 * 1024 * 1024)
+          || (isSafeVideo() && request.resource.size <= 35 * 1024 * 1024)
+        );
+      allow delete: if isOwner(userId);
+    }
+
+    function isConversationMember(conversationId) {
+      return isSignedIn()
+        && conversationId.matches('^[a-zA-Z0-9_\\-]{1,128}$')
+        && firestore.exists(/databases/ai-studio-clicksy-edd47275-1a55-4105-b520-71c9a9b66e8b/documents/conversations/$(conversationId)/members/$(request.auth.uid));
+    }
+
+    // Legacy chat media & voice notes: users/{userId}/chat-media/{fileName}
+    // Restricted to owner only so non-owners cannot enumerate or fetch private DM attachments.
+    // (Already-issued tokenized download URLs remain readable by existing chat threads.)
+    match /users/{userId}/chat-media/{fileName} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && isSafeFileName(fileName)
+        && (
+          (isSafeImage() && request.resource.size <= 12 * 1024 * 1024)
+          || (isSafeVideo() && request.resource.size <= 35 * 1024 * 1024)
+          || (isSafeAudio() && request.resource.size <= 15 * 1024 * 1024)
+        );
+      allow delete: if isOwner(userId);
+    }
+
+    // Conversation-scoped DM media & voice notes: conversations/{conversationId}/media/{fileName}
+    // Strictly limited to verified members of the conversation; files must carry sender UID prefix.
+    match /conversations/{conversationId}/media/{fileName} {
+      allow read: if isConversationMember(conversationId);
+      allow create, update: if isConversationMember(conversationId)
+        && isSafeFileName(fileName)
+        && fileName.matches('^' + request.auth.uid + '_.*')
+        && (
+          (isSafeImage() && request.resource.size <= 12 * 1024 * 1024)
+          || (isSafeVideo() && request.resource.size <= 35 * 1024 * 1024)
+          || (isSafeAudio() && request.resource.size <= 15 * 1024 * 1024)
+        );
+      allow delete: if isConversationMember(conversationId)
+        && fileName.matches('^' + request.auth.uid + '_.*');
+    }
+
+    // Deny everything else by default.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

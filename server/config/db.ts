@@ -27,7 +27,7 @@ mongoose.connection.on('disconnected', () => {
 export async function connectDatabase(): Promise<void> {
   if (!env.mongodbUri) {
     status = 'unconfigured';
-    console.warn('[CLICKSY] MONGODB_URI is not set. Database-backed routes will return HTTP 503 until configured.');
+    console.warn('[TWIBE] MONGODB_URI is not set. Database-backed routes will return HTTP 503 until configured.');
     return;
   }
 
@@ -42,11 +42,11 @@ export async function connectDatabase(): Promise<void> {
       serverSelectionTimeoutMS: 8000,
     });
     status = 'connected';
-    console.log('[CLICKSY] Connected to MongoDB Atlas.');
+    console.log('[TWIBE] Connected to MongoDB Atlas.');
   } catch (err) {
     status = 'error';
     lastError = err instanceof Error ? err.message : 'Unable to connect to MongoDB Atlas';
-    console.error('[CLICKSY] MongoDB connection failed:', lastError);
+    console.error('[TWIBE] MongoDB connection failed:', lastError);
   }
 }
 

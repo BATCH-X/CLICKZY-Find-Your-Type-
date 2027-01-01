@@ -1,17 +1,25 @@
-import { Cloud, Database, Loader2, LogOut, Monitor, Moon, Shield, Sun, Trash2 } from 'lucide-react';
+import { Bookmark, Languages, Loader2, LogOut, Monitor, Moon, RotateCcw, Shield, Sparkles, Sun, Trash2, VolumeX } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { Avatar } from '../components/Avatar.tsx';
 import { DeleteAccountModal } from '../components/DeleteAccountModal.tsx';
 import { SetupNotice } from '../components/SetupNotice.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { LANGUAGE_OPTIONS } from '../constants/passportOptions.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useCaptcha } from '../context/CaptchaContext.tsx';
+import { useSocket } from '../context/SocketContext.tsx';
 import { useTheme, type ThemeMode } from '../context/ThemeContext.tsx';
 import { AppLayout } from '../layouts/AppLayout.tsx';
 import { apiRequest } from '../services/api.ts';
 import { ACTIVE_DATA_PROVIDER, dataService, type UserSettingsPayload } from '../services/data/index.ts';
+import type { MutedUserItem } from '../types/index.ts';
+import { emitRecommendationsChanged } from '../utils/recommendationEvents.ts';
 
 export function SettingsPage() {
-  const { user, health, logout, changePassword } = useAuth();
+  const { user, logout, changePassword } = useAuth();
+  const { verifyAuthAction } = useCaptcha();
+  const { showActivityStatus, setShowActivityStatus, isRtdbConfigured, ownPresenceConnected } = useSocket();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -26,11 +34,21 @@ export function SettingsPage() {
     messageNotifications: true,
     followNotifications: true,
     newPostNotifications: true,
+    callNotifications: true,
     privateProfile: false,
+    allowDiscovery: true,
+    showActivityStatus: true,
     theme: 'system',
+    preferredLanguage: 'English',
+    conversationChemistryEnabled: true,
+    autoTranslateEnabled: false,
   });
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [mutedUsers, setMutedUsers] = useState<MutedUserItem[]>([]);
+  const [unmutingId, setUnmutingId] = useState<string | null>(null);
+  const [dismissedCount, setDismissedCount] = useState(0);
+  const [resettingDismissed, setResettingDismissed] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -38,32 +56,137 @@ export function SettingsPage() {
     dataService
       .getUserSettings(user.id)
       .then((res) => {
-        if (active) setSettings(res);
+        if (active) {
+          setSettings({
+            ...res,
+            callNotifications: res.callNotifications ?? true,
+            allowDiscovery: res.allowDiscovery !== false,
+            showActivityStatus: res.showActivityStatus !== false,
+            preferredLanguage: res.preferredLanguage || 'English',
+            conversationChemistryEnabled: res.conversationChemistryEnabled !== false,
+            autoTranslateEnabled: Boolean(res.autoTranslateEnabled),
+          });
+        }
       })
       .catch(() => {});
+    if (dataService.getDismissedSuggestionIds) {
+      dataService
+        .getDismissedSuggestionIds(user.id)
+        .then((ids) => {
+          if (active) setDismissedCount(ids.length);
+        })
+        .catch(() => {});
+    }
+    if (dataService.getMutedUsers) {
+      dataService
+        .getMutedUsers(user.id)
+        .then((list) => {
+          if (active) setMutedUsers(list);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
   }, [user]);
 
+  const handleUnmute = async (target: MutedUserItem) => {
+    if (!user || !dataService.unmuteUser) return;
+    setUnmutingId(target.id);
+    try {
+      await dataService.unmuteUser(user.id, target.id);
+      setMutedUsers((prev) => prev.filter((u) => u.id !== target.id));
+      showToast(`Unmuted @${target.username}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to unmute account.', 'error');
+    } finally {
+      setUnmutingId(null);
+    }
+  };
+
   const handleToggleSetting = async (
     key: keyof Pick<
       UserSettingsPayload,
-      'emailNotifications' | 'messageNotifications' | 'followNotifications' | 'newPostNotifications' | 'privateProfile'
+      | 'emailNotifications'
+      | 'messageNotifications'
+      | 'followNotifications'
+      | 'newPostNotifications'
+      | 'callNotifications'
+      | 'privateProfile'
+      | 'allowDiscovery'
+      | 'showActivityStatus'
+      | 'conversationChemistryEnabled'
+      | 'autoTranslateEnabled'
     >
   ) => {
     if (!user) return;
-    const next = { ...settings, [key]: !settings[key] };
+    const prevValue =
+      key === 'showActivityStatus'
+        ? showActivityStatus
+        : key === 'allowDiscovery'
+          ? settings.allowDiscovery !== false
+          : Boolean(settings[key]);
+    const nextValue = !prevValue;
+    const next: UserSettingsPayload = { ...settings, [key]: nextValue };
+    setSettings(next);
+    if (key === 'showActivityStatus') {
+      setShowActivityStatus(nextValue);
+    }
+    setSavingPrefs(true);
+    try {
+      await dataService.updateUserSettings(user.id, next);
+      showToast(
+        key === 'showActivityStatus'
+          ? nextValue
+            ? 'Activity status is now visible'
+            : 'Activity status is now hidden'
+          : key === 'allowDiscovery'
+            ? nextValue
+              ? 'Your profile can now appear in discovery suggestions'
+              : 'Your profile is now hidden from discovery suggestions'
+            : 'Preferences saved',
+        'success'
+      );
+    } catch (err) {
+      setSettings(settings);
+      if (key === 'showActivityStatus') {
+        setShowActivityStatus(prevValue);
+      }
+      showToast(err instanceof Error ? err.message : 'Unable to save preferences.', 'error');
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleLanguageChange = async (lang: string) => {
+    if (!user) return;
+    const prev = settings;
+    const next: UserSettingsPayload = { ...settings, preferredLanguage: lang };
     setSettings(next);
     setSavingPrefs(true);
     try {
       await dataService.updateUserSettings(user.id, next);
-      showToast('Preferences saved', 'success');
+      showToast(`Preferred language set to ${lang}`, 'success');
     } catch (err) {
-      setSettings(settings);
-      showToast(err instanceof Error ? err.message : 'Unable to save preferences.', 'error');
+      setSettings(prev);
+      showToast(err instanceof Error ? err.message : 'Unable to save language preference.', 'error');
     } finally {
       setSavingPrefs(false);
+    }
+  };
+
+  const handleResetDismissed = async () => {
+    if (!user || !dataService.clearDismissedSuggestions || resettingDismissed) return;
+    setResettingDismissed(true);
+    try {
+      await dataService.clearDismissedSuggestions(user.id);
+      setDismissedCount(0);
+      emitRecommendationsChanged('dismissed_cleared');
+      showToast('Dismissed suggestions cleared', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to clear dismissed accounts.', 'error');
+    } finally {
+      setResettingDismissed(false);
     }
   };
 
@@ -108,9 +231,15 @@ export function SettingsPage() {
       if (ACTIVE_DATA_PROVIDER === 'firebase') {
         await changePassword(newPassword);
       } else {
+        const captcha = await verifyAuthAction('password_change');
         await apiRequest('/api/auth/password', {
           method: 'PUT',
-          body: JSON.stringify({ currentPassword, newPassword, confirmNewPassword }),
+          body: JSON.stringify({
+            currentPassword,
+            newPassword,
+            confirmNewPassword,
+            ...(captcha.token ? { captchaToken: captcha.token, captchaTokenType: captcha.tokenType } : {}),
+          }),
         });
       }
       setCurrentPassword('');
@@ -189,52 +318,125 @@ export function SettingsPage() {
           </div>
         </section>
 
-        {/* Cloud Configuration Summary */}
-        <section className="liquid-surface space-y-4 rounded-3xl p-5 sm:p-6">
-          <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-            Deployment connections
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="liquid-inset rounded-2xl p-4">
-              <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
-                <Database className="h-4 w-4 text-[var(--accent)]" />
-                {ACTIVE_DATA_PROVIDER === 'firebase' ? 'Google Cloud Firestore' : 'MongoDB Atlas'}
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                {ACTIVE_DATA_PROVIDER === 'firebase'
-                  ? health?.database === 'connected' || health?.database === 'firebase-active'
-                    ? 'Active cloud database storing users, profiles, posts, comments, likes, follows, chats, notifications, and settings. Architecture is ready for future MongoDB Atlas migration.'
-                    : health?.databaseMessage || 'Checking Firebase Firestore connection.'
-                  : health?.database === 'connected'
-                    ? 'Connected to MongoDB Atlas.'
-                    : 'Waiting for MONGODB_URI environment variable.'}
+        {user && (
+          <section className="liquid-surface space-y-4 rounded-3xl p-5 sm:p-6">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                Privacy
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Control who can follow your account and see your activity status.
               </p>
             </div>
-            <div className="liquid-inset rounded-2xl p-4">
-              <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
-                <Cloud className="h-4 w-4 text-[var(--accent)]" />
-                Cloudinary Media
+
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--divider)] pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-primary)]">Private account</p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Approve every new follower request before they can see your posts.
+                </p>
               </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                {health?.cloudinary
-                  ? 'Configured for image, video, and profile avatar uploads.'
-                  : 'Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET on the server to enable media uploads.'}
-              </p>
+              <button
+                type="button"
+                disabled={savingPrefs}
+                aria-pressed={settings.privateProfile}
+                onClick={() => handleToggleSetting('privateProfile')}
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition-colors ${
+                  settings.privateProfile ? 'bg-[var(--accent)]' : 'bg-[var(--hover-bg)] ring-1 ring-[var(--glass-border)]'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full shadow-sm transition-transform ${
+                    settings.privateProfile ? 'translate-x-5 bg-[var(--text-on-accent)]' : 'translate-x-0 bg-white dark:bg-[#a8a8a8]'
+                  }`}
+                />
+              </button>
             </div>
-          </div>
-        </section>
+
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--divider)] pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Appear in discovery &amp; suggestions
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Let people in your age group discover your profile through compatibility recommendations.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.allowDiscovery !== false}
+                aria-label="Appear in discovery and suggestions"
+                disabled={savingPrefs}
+                onClick={() => handleToggleSetting('allowDiscovery')}
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition-colors ${
+                  settings.allowDiscovery !== false
+                    ? 'bg-[var(--accent)]'
+                    : 'bg-[var(--hover-bg)] ring-1 ring-[var(--glass-border)]'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full shadow-sm transition-transform ${
+                    settings.allowDiscovery !== false
+                      ? 'translate-x-5 bg-[var(--text-on-accent)]'
+                      : 'translate-x-0 bg-white dark:bg-[#a8a8a8]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 border-t border-[var(--divider)] pt-3">
+              <p className="text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+                Activity Status
+              </p>
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">Show Activity Status</p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Allow other users to see when you&apos;re online or recently active.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showActivityStatus}
+                  aria-label="Show Activity Status"
+                  disabled={savingPrefs}
+                  onClick={() => handleToggleSetting('showActivityStatus')}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition-colors ${
+                    showActivityStatus ? 'bg-[var(--accent)]' : 'bg-[var(--hover-bg)] ring-1 ring-[var(--glass-border)]'
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 rounded-full shadow-sm transition-transform ${
+                      showActivityStatus ? 'translate-x-5 bg-[var(--text-on-accent)]' : 'translate-x-0 bg-white dark:bg-[#a8a8a8]'
+                    }`}
+                  />
+                </button>
+              </div>
+              {isRtdbConfigured ? (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {ownPresenceConnected
+                    ? showActivityStatus
+                      ? 'Your connection is live and visible to other members.'
+                      : 'Your connection is live, and hidden from other members.'
+                    : 'Not connected to the live presence service right now.'}
+                </p>
+              ) : (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Your preference is saved. Live online indicators stay hidden until Firebase Realtime Database is enabled for this project.
+                </p>
+              )}
+            </div>
+          </section>
+        )}
 
         {user && (
           <section className="liquid-surface space-y-3 rounded-3xl p-5 sm:p-6">
             <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-              Privacy &amp; Notifications
+              Notifications
             </h2>
             {[
-              {
-                key: 'privateProfile' as const,
-                label: 'Private account',
-                desc: 'Approve every new follower request before they can see your posts.',
-              },
               {
                 key: 'followNotifications' as const,
                 label: 'Follow & request alerts',
@@ -249,6 +451,11 @@ export function SettingsPage() {
                 key: 'messageNotifications' as const,
                 label: 'Message notifications',
                 desc: 'Show alerts for incoming direct messages.',
+              },
+              {
+                key: 'callNotifications' as const,
+                label: 'Voice & video calls',
+                desc: 'Show incoming call alerts when someone calls you.',
               },
               {
                 key: 'emailNotifications' as const,
@@ -281,6 +488,189 @@ export function SettingsPage() {
                 </button>
               </div>
             ))}
+          </section>
+        )}
+
+        {user && (
+          <section className="liquid-surface space-y-4 rounded-3xl p-5 sm:p-6">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                  Recommendations, Language &amp; Chat Assist
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Control compatibility matching, AI conversation suggestions, and message translation.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Conversation Chemistry suggestions
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Optional AI-assisted icebreakers, daily questions, and trivia in chats. Never auto-sends.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingPrefs}
+                aria-pressed={settings.conversationChemistryEnabled !== false}
+                onClick={() => handleToggleSetting('conversationChemistryEnabled')}
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition-colors ${
+                  settings.conversationChemistryEnabled !== false
+                    ? 'bg-[var(--accent)]'
+                    : 'bg-[var(--hover-bg)] ring-1 ring-[var(--glass-border)]'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full shadow-sm transition-transform ${
+                    settings.conversationChemistryEnabled !== false
+                      ? 'translate-x-5 bg-[var(--text-on-accent)]'
+                      : 'translate-x-0 bg-white dark:bg-[#a8a8a8]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] pt-3">
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+                  <Languages className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Preferred translation language
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Target language for the Live Language Bridge in direct messages.
+                </p>
+              </div>
+              <select
+                value={settings.preferredLanguage || 'English'}
+                disabled={savingPrefs}
+                onChange={(e) => void handleLanguageChange(e.target.value)}
+                aria-label="Preferred translation language"
+                className="liquid-input h-9 rounded-full px-3.5 text-xs font-medium text-[var(--text-primary)]"
+              >
+                {LANGUAGE_OPTIONS.map((lang) => (
+                  <option key={lang} value={lang}>
+                    {lang}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--divider)] pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Auto-translate incoming messages
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Automatically request translation when viewing messages. Original text is always preserved.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingPrefs}
+                aria-pressed={Boolean(settings.autoTranslateEnabled)}
+                onClick={() => handleToggleSetting('autoTranslateEnabled')}
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition-colors ${
+                  settings.autoTranslateEnabled
+                    ? 'bg-[var(--accent)]'
+                    : 'bg-[var(--hover-bg)] ring-1 ring-[var(--glass-border)]'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full shadow-sm transition-transform ${
+                    settings.autoTranslateEnabled
+                      ? 'translate-x-5 bg-[var(--text-on-accent)]'
+                      : 'translate-x-0 bg-white dark:bg-[#a8a8a8]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Dismissed suggestions ({dismissedCount})
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Accounts you dismissed stay hidden from recommendations unless you reset them.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={dismissedCount === 0 || resettingDismissed}
+                onClick={() => void handleResetDismissed()}
+                className="liquid-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold disabled:opacity-45"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${resettingDismissed ? 'animate-spin' : ''}`} />
+                Reset dismissed
+              </button>
+            </div>
+          </section>
+        )}
+
+        {user && (
+          <section className="liquid-surface space-y-4 rounded-3xl p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Bookmark className="h-4 w-4 text-[var(--accent)]" />
+                <div>
+                  <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                    Saved Posts &amp; Collections
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    View posts you bookmarked and organize them into custom collections.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to={`/profile/${user.username}?tab=saved`}
+                className="liquid-btn-secondary inline-flex h-9 items-center rounded-full px-4 text-xs font-semibold"
+              >
+                Open Saved
+              </Link>
+            </div>
+
+            <div className="border-t border-[var(--divider)] pt-4">
+              <div className="flex items-center gap-2">
+                <VolumeX className="h-4 w-4 text-[var(--text-secondary)]" />
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">Muted Accounts</h3>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Posts from muted accounts are hidden from your home feed.
+              </p>
+              {mutedUsers.length === 0 ? (
+                <p className="mt-3 text-xs text-[var(--text-muted)]">You haven&apos;t muted any accounts.</p>
+              ) : (
+                <div className="mt-3 space-y-2.5">
+                  {mutedUsers.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface-subtle)] px-3.5 py-2.5"
+                    >
+                      <Link to={`/profile/${m.username}`} className="flex min-w-0 items-center gap-2.5">
+                        <Avatar src={m.avatarUrl} name={m.displayName} size="xs" />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-[var(--text-primary)]">{m.displayName}</p>
+                          <p className="truncate text-[11px] text-[var(--text-muted)]">@{m.username}</p>
+                        </div>
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={unmutingId === m.id}
+                        onClick={() => void handleUnmute(m)}
+                        className="liquid-btn-secondary inline-flex h-8 shrink-0 items-center rounded-full px-3 text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        {unmutingId === m.id ? 'Unmuting...' : 'Unmute'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -366,7 +756,7 @@ export function SettingsPage() {
                 Account
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                Manage your session or permanently remove your Clikzy account and associated data.
+                Manage your session or permanently remove your account and associated data.
               </p>
             </div>
 

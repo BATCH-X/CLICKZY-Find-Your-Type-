@@ -1,9 +1,8 @@
-import { Compass, Lock, MapPin, RotateCcw, Ruler, Search, SlidersHorizontal } from 'lucide-react';
+import { Lock, MapPin, RotateCcw, Ruler, Search, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Avatar } from '../components/Avatar.tsx';
-import { PostCard } from '../components/PostCard.tsx';
-import { SetupNotice } from '../components/SetupNotice.tsx';
+import { CompatibilitySuggestionCard } from '../components/CompatibilitySuggestionCard.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { cmToFeetInches } from '../constants/profileOptions.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -12,7 +11,9 @@ import { useSocket } from '../context/SocketContext.tsx';
 import { AppLayout } from '../layouts/AppLayout.tsx';
 import { dataService } from '../services/data/index.ts';
 import type { DiscoverUsersResponse } from '../services/data/types.ts';
-import type { PostItem, UserProfile } from '../types/index.ts';
+import type { ConnectionRecommendation, UserProfile } from '../types/index.ts';
+import { formatFriendlyError } from '../utils/formatError.ts';
+import { emitRecommendationsChanged, subscribeRecommendationsChanged } from '../utils/recommendationEvents.ts';
 
 function formatHeightRangeChip(minCm: number | null, maxCm: number | null, unit: 'cm' | 'ft_in' = 'cm'): string {
   const fmt = (cm: number) => {
@@ -28,134 +29,166 @@ function formatHeightRangeChip(minCm: number | null, maxCm: number | null, unit:
   return '';
 }
 
-function ExploreSkeleton({ tab }: { tab: 'people' | 'posts' }) {
-  if (tab === 'people') {
-    return (
-      <div className="grid gap-3 sm:grid-cols-2" aria-label="Loading people">
-        {[0, 1, 2, 3].map((idx) => (
-          <div key={idx} className="liquid-surface animate-pulse space-y-3 rounded-3xl p-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-full bg-[var(--hover-bg)]" />
-              <div className="space-y-1.5">
-                <div className="h-3.5 w-24 rounded-full bg-[var(--hover-bg)]" />
-                <div className="h-2.5 w-16 rounded-full bg-[var(--hover-bg)]" />
-              </div>
-            </div>
-            <div className="h-3 w-full rounded-full bg-[var(--hover-bg)]" />
-          </div>
-        ))}
-      </div>
-    );
-  }
+function PeopleSkeleton() {
   return (
-    <div className="space-y-4" aria-label="Loading posts">
-      {[0, 1].map((idx) => (
-        <div key={idx} className="liquid-surface animate-pulse space-y-3 rounded-3xl p-5">
-          <div className="h-3.5 w-32 rounded-full bg-[var(--hover-bg)]" />
-          <div className="h-3 w-4/5 rounded-full bg-[var(--hover-bg)]" />
+    <div className="grid gap-3 sm:grid-cols-2" aria-label="Loading people">
+      {[0, 1, 2, 3].map((idx) => (
+        <div key={idx} className="liquid-surface animate-pulse space-y-3 rounded-3xl p-4">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-full bg-[var(--hover-bg)]" />
+            <div className="space-y-1.5">
+              <div className="h-3.5 w-24 rounded-full bg-[var(--hover-bg)]" />
+              <div className="h-2.5 w-16 rounded-full bg-[var(--hover-bg)]" />
+            </div>
+          </div>
+          <div className="h-3 w-full rounded-full bg-[var(--hover-bg)]" />
         </div>
       ))}
     </div>
   );
 }
 
-interface DisplayPersonRow {
+interface FilteredPersonRow {
   user: UserProfile;
   matchScore?: number;
   matchedHobbies?: string[];
   matchedMusicTaste?: string[];
   matchedCountry?: boolean;
-  matchedLifestyleCount?: number;
 }
 
 export function ExplorePage() {
   const { user, health } = useAuth();
   const {
-    completion,
     isFilterUnlocked,
     activeFilters,
     hasActiveFilters,
-    activeGroupCount,
-    openFilterTrigger,
     resetFilters,
   } = useFilters();
-  const { onlineUsers } = useSocket();
+  const { onlineUsers, watchPresence } = useSocket();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialQuery = searchParams.get('q') || '';
 
-  const [tab, setTab] = useState<'people' | 'posts'>(initialQuery.startsWith('#') ? 'posts' : 'people');
-  const [query, setQuery] = useState(initialQuery);
-  const [peopleRows, setPeopleRows] = useState<DisplayPersonRow[]>([]);
+  const [query, setQuery] = useState(searchParams.get('q') || '');
+  const [suggestions, setSuggestions] = useState<ConnectionRecommendation[]>([]);
+  const [filteredRows, setFilteredRows] = useState<FilteredPersonRow[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [followBusy, setFollowBusy] = useState<Record<string, boolean>>({});
+  const [dismissBusy, setDismissBusy] = useState<Record<string, boolean>>({});
   const [lifestyleServerFiltered, setLifestyleServerFiltered] = useState(true);
   const [heightServerFiltered, setHeightServerFiltered] = useState(true);
-  const [posts, setPosts] = useState<PostItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     const q = searchParams.get('q');
-    if (q !== null) {
-      setQuery(q);
-      if (q.startsWith('#')) setTab('posts');
-    }
+    if (q !== null) setQuery(q);
   }, [searchParams]);
 
-  // Automatically switch to People tab when discovery filters are applied
   useEffect(() => {
-    if (hasActiveFilters) {
-      setTab('people');
+    const ids = new Set<string>();
+    suggestions.forEach((rec) => ids.add(rec.user.id));
+    filteredRows.forEach((row) => ids.add(row.user.id));
+    if (ids.size === 0) return;
+    const unsubs = Array.from(ids).map((id) => watchPresence(id));
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [suggestions, filteredRows, watchPresence]);
+
+  // Refresh suggestions whenever interests, visibility, or dismissals change
+  useEffect(() => {
+    return subscribeRecommendationsChanged(() => {
+      setRevision((r) => r + 1);
+    });
+  }, []);
+
+  // Automatically refresh Discover when a genuine new member joins the same age cohort
+  useEffect(() => {
+    if (!user?.id || typeof user.isMinor !== 'boolean' || !dataService.subscribeToNewCohortMembers) {
+      return;
     }
-  }, [hasActiveFilters]);
+    return dataService.subscribeToNewCohortMembers(user.id, user.isMinor, () => {
+      setRevision((r) => r + 1);
+    });
+  }, [user?.id, user?.isMinor]);
+
+  const usingActiveFilters = Boolean(hasActiveFilters && isFilterUnlocked && user && dataService.discoverUsers);
 
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(async () => {
       setLoading(true);
+      setLoadError('');
       try {
-        if (tab === 'people') {
-          if (hasActiveFilters && isFilterUnlocked && user && dataService.discoverUsers) {
-            const response: DiscoverUsersResponse = await dataService.discoverUsers(user, {
-              ...activeFilters,
-              searchQuery: query.trim(),
-            });
-            if (active) {
-              setLifestyleServerFiltered(response.lifestyleServerFiltered);
-              setHeightServerFiltered(response.heightServerFiltered);
-              setPeopleRows(
-                response.results.map((r) => ({
-                  user: r.user,
-                  matchScore: r.matchScore,
-                  matchedHobbies: r.matchedHobbies,
-                  matchedMusicTaste: r.matchedMusicTaste,
-                  matchedCountry: r.matchedCountry,
-                  matchedLifestyleCount: r.matchedLifestyleCount,
-                }))
-              );
-            }
-          } else {
-            const list = await dataService.searchUsers(query.trim(), user?.id);
-            if (active) {
-              setLifestyleServerFiltered(true);
-              setHeightServerFiltered(true);
-              setPeopleRows(list.map((u) => ({ user: u })));
-            }
-          }
-        } else {
-          const list = await dataService.getFeed({
-            mode: 'global',
-            query: query.trim(),
-            viewerId: user?.id,
-            limit: 30,
+        const trimmed = query.trim();
+
+        if (usingActiveFilters && user && dataService.discoverUsers) {
+          const response: DiscoverUsersResponse = await dataService.discoverUsers(user, {
+            ...activeFilters,
+            searchQuery: trimmed,
           });
-          if (active) setPosts(list);
+          if (active) {
+            setLifestyleServerFiltered(response.lifestyleServerFiltered);
+            setHeightServerFiltered(response.heightServerFiltered);
+            setFilteredRows(
+              response.results.map((r) => ({
+                user: r.user,
+                matchScore: r.matchScore,
+                matchedHobbies: r.matchedHobbies,
+                matchedMusicTaste: r.matchedMusicTaste,
+                matchedCountry: r.matchedCountry,
+              }))
+            );
+            setSuggestions([]);
+          }
+          return;
+        }
+
+        setLifestyleServerFiltered(true);
+        setHeightServerFiltered(true);
+        setFilteredRows([]);
+
+        if (user && dataService.discoverConnections) {
+          const recs = await dataService.discoverConnections(user, {
+            searchQuery: trimmed,
+            limit: 24,
+            shuffleSeed: 0,
+          });
+          if (active) setSuggestions(recs);
+        } else {
+          const list = await dataService.searchUsers(trimmed, user?.id);
+          if (active) {
+            setSuggestions(
+              list.map((u) => ({
+                user: u,
+                score: 0,
+                reasons: [],
+                sharedInterests: [],
+                sharedHobbies: [],
+                sharedMusic: [],
+                sharedLanguages: [],
+                sharedTraits: [],
+                sharedActivities: [],
+                sharedTravel: [],
+                sharedGoals: [],
+                sameConversationStyle: false,
+                sameCountry: false,
+                compatibilityLabel: 'Suggested',
+                overlapPercent: null,
+                comparedDimensions: 0,
+              }))
+            );
+          }
         }
       } catch (err) {
         if (active) {
-          setPeopleRows([]);
-          setPosts([]);
-          if (hasActiveFilters && err instanceof Error) {
-            showToast(err.message, 'error');
+          setSuggestions([]);
+          setFilteredRows([]);
+          const msg = formatFriendlyError(err, 'Unable to load suggestions right now.');
+          setLoadError(msg);
+          if (usingActiveFilters && err instanceof Error) {
+            showToast(msg, 'error');
           }
         }
       } finally {
@@ -167,16 +200,63 @@ export function ExplorePage() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [tab, query, user, activeFilters, hasActiveFilters, isFilterUnlocked, showToast]);
+  }, [query, user, activeFilters, usingActiveFilters, revision, showToast]);
+
+  // Real-time follow-state sync
+  useEffect(() => {
+    if (!user?.id || !dataService.subscribeToMyFollowState) return;
+    return dataService.subscribeToMyFollowState(user.id, ({ followingIds, pendingRequestIds }) => {
+      setSuggestions((prev) =>
+        prev.map((rec) => {
+          const isFollowing = followingIds.has(rec.user.id);
+          const followRequestStatus: 'none' | 'pending' =
+            !isFollowing && pendingRequestIds.has(rec.user.id) ? 'pending' : 'none';
+          if (rec.user.isFollowing === isFollowing && rec.user.followRequestStatus === followRequestStatus) {
+            return rec;
+          }
+          return { ...rec, user: { ...rec.user, isFollowing, followRequestStatus } };
+        })
+      );
+      setFilteredRows((prev) =>
+        prev.map((row) => {
+          if (row.user.isSelf || row.user.id === user.id) return row;
+          const isFollowing = followingIds.has(row.user.id);
+          const followRequestStatus: 'none' | 'pending' =
+            !isFollowing && pendingRequestIds.has(row.user.id) ? 'pending' : 'none';
+          if (row.user.isFollowing === isFollowing && row.user.followRequestStatus === followRequestStatus) {
+            return row;
+          }
+          return { ...row, user: { ...row.user, isFollowing, followRequestStatus } };
+        })
+      );
+    });
+  }, [user?.id]);
 
   const handleFollow = async (target: UserProfile) => {
     if (!user) {
-      navigate('/login');
+      navigate('/welcome');
       return;
     }
+    if (followBusy[target.id]) return;
+    setFollowBusy((prev) => ({ ...prev, [target.id]: true }));
     try {
       const res = await dataService.toggleFollow(user, target.id, target.isPrivate);
-      setPeopleRows((prev) =>
+      setSuggestions((prev) =>
+        prev.map((rec) =>
+          rec.user.id === target.id
+            ? {
+                ...rec,
+                user: {
+                  ...rec.user,
+                  isFollowing: res.isFollowing,
+                  followersCount: res.followersCount,
+                  followRequestStatus: res.requestStatus || 'none',
+                },
+              }
+            : rec
+        )
+      );
+      setFilteredRows((prev) =>
         prev.map((row) =>
           row.user.id === target.id
             ? {
@@ -200,101 +280,51 @@ export function ExplorePage() {
         'success'
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to update follow state.', 'error');
+      showToast(formatFriendlyError(err, 'Unable to update follow state.'), 'error');
+    } finally {
+      setFollowBusy((prev) => ({ ...prev, [target.id]: false }));
     }
   };
+
+  const handleDismiss = async (target: UserProfile) => {
+    if (!user || dismissBusy[target.id]) return;
+    setDismissBusy((prev) => ({ ...prev, [target.id]: true }));
+    setSuggestions((prev) => prev.filter((r) => r.user.id !== target.id));
+    try {
+      await dataService.dismissSuggestion?.(user.id, target.id);
+      emitRecommendationsChanged('suggestion_dismissed');
+      showToast(`Hidden @${target.username} from suggestions`, 'info');
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Unable to dismiss suggestion.'), 'error');
+    } finally {
+      setDismissBusy((prev) => ({ ...prev, [target.id]: false }));
+    }
+  };
+
+  const dbOffline = health?.database !== 'connected' && health?.database !== 'firebase-active';
 
   return (
     <AppLayout>
       <div className="space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
-              Explore
-            </h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              Discover genuine people and posts across CLICKSY.
-            </p>
-          </div>
-          {user && (
-            <button
-              type="button"
-              onClick={openFilterTrigger}
-              className={`inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-xs font-semibold transition-colors ${
-                isFilterUnlocked
-                  ? hasActiveFilters
-                    ? 'liquid-btn-contrast'
-                    : 'liquid-btn-secondary'
-                  : 'liquid-btn-secondary text-[var(--text-muted)]'
-              }`}
-            >
-              {isFilterUnlocked ? (
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-              ) : (
-                <Lock className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {isFilterUnlocked
-                  ? activeGroupCount > 0
-                    ? `Filters (${activeGroupCount})`
-                    : 'Filters'
-                  : `Filters · ${completion.percentage}%`}
-              </span>
-            </button>
-          )}
+        {/* 1. Search */}
+        <div className="liquid-input flex h-11 items-center gap-2.5 rounded-full px-4">
+          <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by username or display name"
+            aria-label="Search people"
+            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
         </div>
 
-        <SetupNotice />
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="liquid-input flex h-11 flex-1 items-center gap-2.5 rounded-full px-4">
-            <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                tab === 'people'
-                  ? 'Search members by name, username, country, or hobby'
-                  : 'Search posts by caption'
-              }
-              aria-label="Search CLICKSY"
-              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            />
-          </div>
-
-          <div className="liquid-segmented flex w-fit shrink-0 items-center gap-1 rounded-full p-1">
-            <button
-              type="button"
-              onClick={() => setTab('people')}
-              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
-                tab === 'people'
-                  ? 'liquid-segmented-active'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              People
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('posts')}
-              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
-                tab === 'posts'
-                  ? 'liquid-segmented-active'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              Posts
-            </button>
-          </div>
-        </div>
-
-        {/* Active Discovery Filter Summary */}
-        {tab === 'people' && hasActiveFilters && isFilterUnlocked && (
+        {/* Active filter summary (shown only when Manual or AI filters are applied) */}
+        {usingActiveFilters && (
           <div className="liquid-surface flex flex-col gap-2.5 rounded-2xl p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="font-semibold text-[var(--text-primary)]">
-                Active filters ({peopleRows.length} {peopleRows.length === 1 ? 'match' : 'matches'}):
+                Filters ({filteredRows.length} {filteredRows.length === 1 ? 'match' : 'matches'}):
               </span>
               {activeFilters.countries.map((c) => (
                 <span
@@ -353,65 +383,42 @@ export function ExplorePage() {
           </div>
         )}
 
-        {tab === 'people' &&
-          hasActiveFilters &&
-          ((activeFilters.lifestylePreferences.length > 0 && !lifestyleServerFiltered) ||
-            ((activeFilters.heightMinCm !== null || activeFilters.heightMaxCm !== null) &&
-              !heightServerFiltered)) && (
-            <p className="rounded-2xl border border-[var(--divider)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[11px] text-[var(--text-secondary)]">
-              Height and lifestyle preferences stay strictly private and cannot be read by other browsers in Firestore
-              client mode. Exact heights are never shown on discovery cards or used to rank users. Results above match
-              using public country, age range, hobbies, and music taste.
-            </p>
-          )}
-
+        {/* 2. Suggested People / Filtered Results */}
         {loading ? (
-          <ExploreSkeleton tab={tab} />
-        ) : tab === 'people' ? (
-          peopleRows.length === 0 ? (
+          <PeopleSkeleton />
+        ) : usingActiveFilters ? (
+          filteredRows.length === 0 ? (
             <div className="liquid-surface rounded-3xl px-6 py-12 text-center">
-              <Compass className="mx-auto h-7 w-7 text-[var(--accent)]" />
+              <Sparkles className="mx-auto h-7 w-7 text-[var(--accent)]" />
               <p className="mt-3 text-sm font-medium text-[var(--text-primary)]">
-                {health?.database !== 'connected' && health?.database !== 'firebase-active'
-                  ? 'Database is currently unavailable.'
-                  : hasActiveFilters
-                    ? 'No members match your selected filters right now.'
-                    : 'No matching members found.'}
+                {dbOffline ? 'Database is currently unavailable.' : 'No people match your filters right now.'}
               </p>
-              {hasActiveFilters && (
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={openFilterTrigger}
-                    className="liquid-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-medium"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    Adjust Filters
-                  </button>
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="liquid-btn-contrast inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Reset Filters
-                  </button>
-                </div>
+              {!dbOffline && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="liquid-btn-secondary mt-4 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset Filters
+                </button>
               )}
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              {peopleRows.map((row) => {
+              {filteredRows.map((row) => {
                 const person = row.user;
-                const isOnline = onlineUsers.has(person.id) || person.isOnline;
-                const displayTags = [
-                  ...(row.matchedHobbies && row.matchedHobbies.length > 0
-                    ? row.matchedHobbies
-                    : (person.hobbies || []).slice(0, 2)),
-                  ...(row.matchedMusicTaste && row.matchedMusicTaste.length > 0
-                    ? row.matchedMusicTaste
-                    : (person.musicTaste || []).slice(0, 2)),
-                ].slice(0, 4);
+                const isOnline = onlineUsers.has(person.id);
+                const reasonParts: string[] = [];
+                if (row.matchedHobbies && row.matchedHobbies.length > 0) {
+                  reasonParts.push(`Shares ${row.matchedHobbies.slice(0, 2).join(', ')}`);
+                }
+                if (row.matchedMusicTaste && row.matchedMusicTaste.length > 0) {
+                  reasonParts.push(`Music: ${row.matchedMusicTaste.slice(0, 2).join(', ')}`);
+                }
+                if (row.matchedCountry && person.country) {
+                  reasonParts.push(`In ${person.country}`);
+                }
 
                 return (
                   <div key={person.id} className="liquid-surface flex flex-col justify-between gap-3 rounded-3xl p-4">
@@ -428,9 +435,7 @@ export function ExplorePage() {
                           <p className="truncate text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)]">
                             {person.displayName}
                             {typeof person.age === 'number' && (
-                              <span className="ml-1 font-normal text-[var(--text-secondary)]">
-                                {person.age}
-                              </span>
+                              <span className="ml-1 font-normal text-[var(--text-secondary)]">{person.age}</span>
                             )}
                           </p>
                           <p className="truncate text-xs text-[var(--text-muted)]">@{person.username}</p>
@@ -439,8 +444,9 @@ export function ExplorePage() {
                       {!person.isSelf && (
                         <button
                           type="button"
-                          onClick={() => handleFollow(person)}
-                          className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          disabled={Boolean(followBusy[person.id])}
+                          onClick={() => void handleFollow(person)}
+                          className={`min-w-[82px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
                             person.isFollowing || person.followRequestStatus === 'pending'
                               ? 'liquid-btn-secondary'
                               : 'liquid-btn-contrast'
@@ -462,62 +468,113 @@ export function ExplorePage() {
                       </p>
                     )}
 
-                    {person.bio && (
-                      <p className="line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                        {person.bio}
+                    {reasonParts.length > 0 && (
+                      <p className="flex items-start gap-1.5 text-xs text-[var(--text-secondary)]">
+                        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        <span>{reasonParts.join(' · ')}</span>
                       </p>
                     )}
-
-                    {displayTags.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {displayTags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full border border-[var(--divider)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] tabular-nums">
-                      <div className="flex items-center gap-2">
-                        <span>{person.followersCount} followers</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{person.postsCount} posts</span>
-                      </div>
-                      {typeof row.matchScore === 'number' && row.matchScore > 0 && (
-                        <span className="font-medium text-[var(--text-secondary)]">
-                          {row.matchScore} {row.matchScore === 1 ? 'match' : 'matches'}
-                        </span>
-                      )}
-                    </div>
                   </div>
                 );
               })}
             </div>
           )
-        ) : posts.length === 0 ? (
+        ) : loadError ? (
           <div className="liquid-surface rounded-3xl px-6 py-12 text-center">
-            <Compass className="mx-auto h-7 w-7 text-[var(--accent)]" />
+            <Sparkles className="mx-auto h-7 w-7 text-[var(--accent)]" />
+            <p className="mt-3 text-sm font-medium text-[var(--text-primary)]">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => setRevision((r) => r + 1)}
+              className="liquid-btn-secondary mt-4 inline-flex h-9 items-center rounded-full px-4 text-xs font-semibold"
+            >
+              Try again
+            </button>
+          </div>
+        ) : suggestions.length === 0 ? (
+          <div className="liquid-surface rounded-3xl px-6 py-12 text-center">
+            <Sparkles className="mx-auto h-7 w-7 text-[var(--accent)]" />
             <p className="mt-3 text-sm font-medium text-[var(--text-primary)]">
-              {health?.database !== 'connected' && health?.database !== 'firebase-active'
+              {dbOffline
                 ? 'Database is currently unavailable.'
-                : 'No matching posts found.'}
+                : query.trim()
+                  ? 'No matching people found.'
+                  : 'No new suggestions right now.'}
             </p>
+            {!dbOffline && !query.trim() && user && (
+              <p className="mx-auto mt-1.5 max-w-sm text-xs text-[var(--text-secondary)]">
+                Add hobbies or music tastes on your profile to see stronger compatibility matches as more members join.
+              </p>
+            )}
           </div>
         ) : (
-          <div className="space-y-4">
-            {posts.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                onPostUpdated={(u) => setPosts((prev) => prev.map((p) => (p.id === u.id ? u : p)))}
-                onPostDeleted={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
-              />
-            ))}
-          </div>
+          (() => {
+            const isSearching = Boolean(query.trim());
+            const newlyJoined = isSearching ? [] : suggestions.filter((rec) => rec.isNewMember);
+            const newlyJoinedIds = new Set(newlyJoined.map((rec) => rec.user.id));
+            const restSuggestions = isSearching
+              ? suggestions
+              : suggestions.filter((rec) => !newlyJoinedIds.has(rec.user.id));
+
+            return (
+              <div className="space-y-5">
+                {newlyJoined.length > 0 && (
+                  <section aria-label="Newly joined members" className="space-y-2.5">
+                    <div className="flex items-center justify-between px-1">
+                      <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                        Newly joined
+                      </h2>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {newlyJoined.length} {newlyJoined.length === 1 ? 'member' : 'members'}
+                      </span>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {newlyJoined.map((rec) => (
+                        <CompatibilitySuggestionCard
+                          key={rec.user.id}
+                          recommendation={rec}
+                          isOnline={onlineUsers.has(rec.user.id)}
+                          busy={Boolean(followBusy[rec.user.id])}
+                          dismissBusy={Boolean(dismissBusy[rec.user.id])}
+                          actionLabel="Connect"
+                          onFollow={(person) => void handleFollow(person)}
+                          onDismiss={(person) => void handleDismiss(person)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {restSuggestions.length > 0 && (
+                  <section aria-label="Suggested people" className="space-y-2.5">
+                    {!isSearching && newlyJoined.length > 0 && (
+                      <h2 className="px-1 font-display text-sm font-semibold text-[var(--text-primary)]">
+                        Suggested people
+                      </h2>
+                    )}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {restSuggestions.map((rec) => (
+                        <CompatibilitySuggestionCard
+                          key={rec.user.id}
+                          recommendation={rec}
+                          isOnline={onlineUsers.has(rec.user.id)}
+                          busy={Boolean(followBusy[rec.user.id])}
+                          dismissBusy={Boolean(dismissBusy[rec.user.id])}
+                          actionLabel="Connect"
+                          onFollow={(person) => void handleFollow(person)}
+                          onDismiss={(person) => void handleDismiss(person)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <p className="px-1 text-center text-[10.5px] text-[var(--text-muted)]">
+                  Match percentages are estimated compatibility indicators based on shared profile details, not a scientific guarantee.
+                </p>
+              </div>
+            );
+          })()
         )}
       </div>
     </AppLayout>

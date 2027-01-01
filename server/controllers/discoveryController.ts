@@ -1,6 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import { env, isGeminiConfigured } from '../config/env.ts';
+import { classifyGeminiError } from '../utils/geminiError.ts';
 import {
   COUNTRIES,
   HEIGHT_MAX_CM,
@@ -38,9 +40,8 @@ const HOBBY_BY_LOWER = new Map(HOBBY_OPTIONS.map((h) => [h.toLowerCase(), h]));
 const MUSIC_BY_LOWER = new Map(MUSIC_GENRE_OPTIONS.map((m) => [m.toLowerCase(), m]));
 const LIFESTYLE_BY_LOWER = new Map(LIFESTYLE_OPTIONS.map((l) => [l.toLowerCase(), l]));
 
-function isGeminiConfigured(): boolean {
-  const key = (process.env.GEMINI_API_KEY || '').trim();
-  return Boolean(key && key !== 'MY_GEMINI_API_KEY' && key !== 'your_gemini_api_key');
+function hasGeminiKey(): boolean {
+  return isGeminiConfigured;
 }
 
 function pickAllowed(input: unknown, allowlist: Map<string, string>, maxItems: number): string[] {
@@ -205,7 +206,7 @@ export async function interpretDiscoveryFilters(
     return;
   }
 
-  if (!isGeminiConfigured()) {
+  if (!hasGeminiKey()) {
     res.status(503).json({
       error:
         'AI Filters require a configured Gemini API key on the server (Settings → Secrets → GEMINI_API_KEY). Manual Filters remain fully available.',
@@ -218,7 +219,7 @@ export async function interpretDiscoveryFilters(
   const ageBounds = isMinor ? '13 to 17 (minor safety mode — NEVER return ages 18+ or any height filter)' : '18 to 100 (adults only)';
 
   const systemPrompt = [
-    'You translate natural-language people discovery descriptions into structured filter JSON for Clikzy.',
+    'You translate natural-language people discovery descriptions into structured filter JSON for TWIBE.',
     'STRICT RULES:',
     '- NEVER invent users, profiles, names, photos, or private facts.',
     '- NEVER recommend users based on height, appearance, or attractiveness.',
@@ -235,7 +236,7 @@ export async function interpretDiscoveryFilters(
 
   try {
     const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey: env.geminiApiKey,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -272,9 +273,14 @@ export async function interpretDiscoveryFilters(
     const filters = sanitizeInterpretedFilters(json, isMinor);
     res.json({ filters });
   } catch (err) {
-    console.error('[CLICKSY] AI discovery interpret error:', err instanceof Error ? err.message : err);
-    res.status(502).json({
-      error: 'AI interpretation is temporarily unavailable. Please try again or use Manual Filters.',
+    console.error('[TWIBE] AI discovery interpret error:', err instanceof Error ? err.message : err);
+    const classified = classifyGeminiError(
+      err,
+      'AI interpretation is temporarily unavailable. Please try again or use Manual Filters.'
+    );
+    res.status(classified.status).json({
+      error: classified.message,
+      code: classified.code,
     });
   }
 }

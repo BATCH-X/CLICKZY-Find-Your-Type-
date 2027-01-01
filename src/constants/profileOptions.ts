@@ -188,6 +188,24 @@ export const COUNTRIES = [
   'Zimbabwe',
 ] as const;
 
+export const GENDER_OPTIONS = [
+  { value: 'male', label: 'Male' },
+  { value: 'female', label: 'Female' },
+  { value: 'non_binary', label: 'Non-binary' },
+  { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+] as const;
+
+export type GenderValue = '' | (typeof GENDER_OPTIONS)[number]['value'];
+
+export const ALLOWED_GENDER_VALUES = GENDER_OPTIONS.map((g) => g.value) as readonly Exclude<GenderValue, ''>[];
+
+export function normalizeGender(value: unknown): GenderValue {
+  if (typeof value === 'string' && (ALLOWED_GENDER_VALUES as readonly string[]).includes(value)) {
+    return value as GenderValue;
+  }
+  return '';
+}
+
 export const HEIGHT_MIN_CM = 90;
 export const HEIGHT_MAX_CM = 250;
 
@@ -197,9 +215,12 @@ export const PROFILE_COMPLETION_FIELDS = [
   { key: 'musicTaste', label: 'Music Taste' },
   { key: 'height', label: 'Height' },
   { key: 'lifestyle', label: 'Lifestyle Preferences' },
+  { key: 'gender', label: 'Gender' },
 ] as const;
 
 export type ProfileCompletionFieldKey = (typeof PROFILE_COMPLETION_FIELDS)[number]['key'];
+
+export const COMPLETION_FIELD_WEIGHT_LABEL = '~17%';
 
 export type HeightUnit = 'cm' | 'ft_in';
 

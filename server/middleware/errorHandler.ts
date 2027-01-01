@@ -28,7 +28,7 @@ export function errorHandler(err: HttpError, _req: Request, res: Response, _next
 
   const statusCode = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
   if (statusCode >= 500) {
-    console.error('[CLICKSY] Server error:', err.message);
+    console.error('[TWIBE] Server error:', err.message);
   }
 
   res.status(statusCode).json({

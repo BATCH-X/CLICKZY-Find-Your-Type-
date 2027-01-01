@@ -7,18 +7,19 @@ import {
   Loader2,
   MailCheck,
   Moon,
-  ShieldCheck,
   Sun,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo.tsx';
+import { CaptchaNotice } from '../components/CaptchaNotice.tsx';
 import { SetupNotice } from '../components/SetupNotice.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import { dataService } from '../services/data/index.ts';
+import { warmRecaptchaScript } from '../services/security/recaptchaService.ts';
 
 export type AuthMode = 'welcome' | 'signup' | 'signin' | 'login';
 
@@ -27,6 +28,7 @@ interface AuthPageProps {
 }
 
 const HERO_IMAGE = '/src/assets/images/clicksy_auth_hero_1798294834295.jpg';
+const FIREBASE_PROVIDERS_URL = 'https://console.firebase.google.com/project/seraphic-case-14flp/authentication/providers';
 
 const COUNTRY_CODES = [
   { code: '+1', label: 'US / CA (+1)' },
@@ -77,7 +79,7 @@ function validateBirthDate(day: number, month: number, year: number): {
   if (m < 0 || (m === 0 && today.getDate() < day)) age -= 1;
 
   if (age < 13) {
-    return { valid: false, error: 'You must be at least 13 years old to join CLICKSY.' };
+    return { valid: false, error: 'You must be at least 13 years old to join.' };
   }
   if (age > 120) {
     return { valid: false, error: 'Please enter a valid birth year.' };
@@ -133,6 +135,10 @@ export function AuthPage({ mode }: AuthPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const submittingRef = useRef(false);
+
+  useEffect(() => {
+    void warmRecaptchaScript();
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -306,7 +312,7 @@ export function AuthPage({ mode }: AuthPageProps) {
     setSubmitting(true);
     try {
       await completeEmailVerification();
-      showToast('Account verified! Welcome to CLICKSY.', 'success');
+      showToast('Account verified! Welcome.', 'success');
       navigate('/', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to verify email yet.');
@@ -378,6 +384,24 @@ export function AuthPage({ mode }: AuthPageProps) {
       ? validateBirthDate(Number(dobDay), Number(dobMonth), Number(dobYear))
       : null;
 
+  const isEmailAuthDisabledError = error.includes('Email/Password sign-in is disabled in Firebase Console');
+
+  const renderAuthError = (message: string) => (
+    <div className="space-y-2 rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+      <p>{message}</p>
+      {isEmailAuthDisabledError && (
+        <a
+          href={FIREBASE_PROVIDERS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex font-semibold underline underline-offset-2 hover:opacity-80"
+        >
+          Open Firebase Console → Sign-in method
+        </a>
+      )}
+    </div>
+  );
+
   return (
     <div className="ambient-backdrop relative flex min-h-[100dvh] items-center justify-center p-4 pt-safe pb-safe text-[var(--text-primary)] sm:p-6 lg:p-10">
       <div className="liquid-modal relative grid w-full max-w-[1080px] items-stretch overflow-hidden rounded-[32px] lg:grid-cols-12">
@@ -403,25 +427,17 @@ export function AuthPage({ mode }: AuthPageProps) {
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/25" />
 
           <div className="relative z-10 p-9">
-            <Link to="/" className="inline-flex items-center gap-2.5 select-none">
-              <svg width="32" height="32" viewBox="0 0 36 36" fill="none" aria-hidden="true" className="shrink-0">
-                <rect x="2" y="2" width="32" height="32" rx="10" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.32)" strokeWidth="1.2" />
-                <circle cx="14.5" cy="18" r="5.8" stroke="rgba(255,255,255,0.72)" strokeWidth="2.3" />
-                <circle cx="21.5" cy="18" r="5.8" stroke="#FFFFFF" strokeWidth="2.1" />
-                <circle cx="18" cy="18" r="2" fill="#FFFFFF" />
-              </svg>
-              <span className="font-display text-[21px] font-semibold tracking-[-0.03em] text-white whitespace-nowrap">
-                CLICKSY
-              </span>
+            <Link to="/" aria-label="TWIBE home">
+              <BrandLogo inverted />
             </Link>
           </div>
 
           <div className="relative z-10 p-9">
-            <h1 className="font-display text-[38px] font-semibold leading-[1.08] tracking-[-0.03em] text-white">
-              Find Your Kind of Weird.
+            <h1 className="font-display text-[40px] font-semibold leading-[1.06] tracking-[0.06em] text-white uppercase">
+              TWIBE
             </h1>
             <p className="mt-3 max-w-md text-[15px] leading-relaxed text-white/85">
-              A global friendship-first social platform for genuine connections, stories, real-time chats, and authentic communities.
+              A simple social platform for genuine connections, real-time chats, and shared interests.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-white/75">
               <span>Verified accounts</span>
@@ -436,8 +452,8 @@ export function AuthPage({ mode }: AuthPageProps) {
         {/* Interactive Auth Column */}
         <div className="flex flex-col justify-center p-6 sm:p-10 lg:col-span-6 lg:p-12">
           <div className="mb-7 pr-12 lg:hidden">
-            <Link to="/">
-              <BrandLogo showTagline />
+            <Link to="/" aria-label="TWIBE home">
+              <BrandLogo />
             </Link>
           </div>
 
@@ -476,7 +492,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                 <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
                   We sent a verification link to{' '}
                   <span className="font-semibold text-[var(--text-primary)]">{pendingVerificationEmail}</span>. Verify
-                  your inbox to unlock your CLICKSY account.
+                  your inbox to unlock your account.
                 </p>
               </div>
               {error && (
@@ -515,10 +531,10 @@ export function AuthPage({ mode }: AuthPageProps) {
             <div className="space-y-6">
               <div>
                 <h2 className="font-display text-3xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
-                  Welcome to CLICKSY
+                  Welcome
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-                  Sign in or create your account to join your circle, share moments, explore real communities, and message friends in real time.
+                  Sign in or create your account to connect with people, share posts, and message friends in real time.
                 </p>
               </div>
 
@@ -562,10 +578,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                 </p>
               )}
 
-              <p className="flex items-center gap-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                Authenticated sessions keep private messages, profiles, and notifications protected.
-              </p>
+              <CaptchaNotice />
             </div>
           ) : mode === 'signup' ? (
             <form
@@ -904,7 +917,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                       What should we call you?
                     </h2>
                     <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                      This is the name people see across CLICKSY.
+                      This is the name people see on your profile.
                     </p>
                   </div>
                   <div>
@@ -988,11 +1001,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                 </div>
               )}
 
-              {error && (
-                <p className="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
-                  {error}
-                </p>
-              )}
+              {error && renderAuthError(error)}
 
               {step < 6 && (
                 <div className="flex items-center gap-3 pt-1">
@@ -1056,6 +1065,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                   Sign in
                 </Link>
               </p>
+              <CaptchaNotice />
             </form>
           ) : resetOpen ? (
             <form onSubmit={handlePasswordReset} className="space-y-4">
@@ -1113,12 +1123,13 @@ export function AuthPage({ mode }: AuthPageProps) {
               >
                 Back to sign in
               </button>
+              <CaptchaNotice />
             </form>
           ) : (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <h2 className="font-display text-2xl font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-[28px]">
-                  Sign in to CLICKSY
+                  Sign in
                 </h2>
                 <p className="mt-1 text-sm text-[var(--text-secondary)]">
                   Pick up your conversations and see what your circle is sharing.
@@ -1191,11 +1202,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                 Remember my session on this device
               </label>
 
-              {error && (
-                <p className="rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
-                  {error}
-                </p>
-              )}
+              {error && renderAuthError(error)}
 
               <button
                 type="submit"
@@ -1226,7 +1233,7 @@ export function AuthPage({ mode }: AuthPageProps) {
 
               <div className="flex items-center justify-between pt-2 text-xs text-[var(--text-muted)]">
                 <span>
-                  New to CLICKSY?{' '}
+                  New here?{' '}
                   <Link to="/signup" className="font-semibold text-[var(--accent)] hover:underline">
                     Create account
                   </Link>
@@ -1235,6 +1242,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                   Back
                 </Link>
               </div>
+              <CaptchaNotice />
             </form>
           )}
         </div>

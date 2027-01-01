@@ -1,5 +1,9 @@
-import { ArrowRight, CheckCircle2, Circle, SlidersHorizontal, Unlock } from 'lucide-react';
-import { PROFILE_COMPLETION_FIELDS, type ProfileCompletionFieldKey } from '../constants/profileOptions.ts';
+import { ArrowRight, CheckCircle2, Circle, SlidersHorizontal } from 'lucide-react';
+import {
+  COMPLETION_FIELD_WEIGHT_LABEL,
+  PROFILE_COMPLETION_FIELDS,
+  type ProfileCompletionFieldKey,
+} from '../constants/profileOptions.ts';
 import type { ProfileCompletionStatus } from '../utils/profileCompletion.ts';
 
 interface ProfileCompletionCardProps {
@@ -10,6 +14,11 @@ interface ProfileCompletionCardProps {
 export function ProfileCompletionCard({ completion, onCompleteField }: ProfileCompletionCardProps) {
   const { percentage, fields, isComplete, missingFields } = completion;
 
+  // Hide the entire Profile Completion card smoothly once all 6 fields are completed (100%).
+  if (isComplete || percentage >= 100) {
+    return null;
+  }
+
   return (
     <section
       aria-label="Profile completion"
@@ -18,19 +27,13 @@ export function ProfileCompletionCard({ completion, onCompleteField }: ProfileCo
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            {isComplete ? (
-              <Unlock className="h-4 w-4 text-emerald-500" />
-            ) : (
-              <SlidersHorizontal className="h-4 w-4 text-[var(--accent)]" />
-            )}
+            <SlidersHorizontal className="h-4 w-4 text-[var(--accent)]" />
             <h2 className="font-display text-base font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              {isComplete ? 'Profile complete' : 'Complete your profile'}
+              Complete your profile
             </h2>
           </div>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            {isComplete
-              ? 'Clikzy Filters are unlocked. Edit any field anytime — dropping below 100% locks Filters again.'
-              : 'Complete your profile to unlock Clikzy Filters.'}
+            Complete all {PROFILE_COMPLETION_FIELDS.length} fields to unlock Filters.
           </p>
         </div>
 
@@ -51,14 +54,12 @@ export function ProfileCompletionCard({ completion, onCompleteField }: ProfileCo
         aria-label={`Profile completion ${percentage}%`}
       >
         <div
-          className={`h-full rounded-full transition-all duration-500 ease-out ${
-            isComplete ? 'bg-emerald-500' : 'bg-[var(--accent)]'
-          }`}
+          className="h-full rounded-full bg-[var(--accent)] transition-all duration-500 ease-out"
           style={{ width: `${percentage}%` }}
         />
       </div>
 
-      {/* 5 Optional Fields Checklist */}
+      {/* 6 Optional Fields Checklist */}
       <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {PROFILE_COMPLETION_FIELDS.map((item) => {
           const done = fields[item.key];
@@ -81,27 +82,27 @@ export function ProfileCompletionCard({ completion, onCompleteField }: ProfileCo
                 )}
                 <span className="truncate">{item.label}</span>
               </span>
-              <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">20%</span>
+              <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">
+                {COMPLETION_FIELD_WEIGHT_LABEL}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {!isComplete && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] pt-4">
-          <p className="text-xs text-[var(--text-muted)]">
-            {missingFields.length} {missingFields.length === 1 ? 'field' : 'fields'} remaining
-          </p>
-          <button
-            type="button"
-            onClick={() => onCompleteField(missingFields[0]?.key)}
-            className="liquid-btn-contrast inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
-          >
-            Complete Profile
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] pt-4">
+        <p className="text-xs text-[var(--text-muted)]">
+          {missingFields.length} {missingFields.length === 1 ? 'field' : 'fields'} remaining
+        </p>
+        <button
+          type="button"
+          onClick={() => onCompleteField(missingFields[0]?.key)}
+          className="liquid-btn-contrast inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
+        >
+          Complete Profile
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
     </section>
   );
 }

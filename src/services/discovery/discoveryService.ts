@@ -123,7 +123,7 @@ export function filterAndRankUsers(params: {
   const { candidates, viewer, blockedIds = new Set<string>(), searchQuery = '' } = params;
   const viewerCompletion = computeProfileCompletion(viewer);
   if (!viewerCompletion.isComplete) {
-    throw new Error('PROFILE_INCOMPLETE: Complete your profile to 100% to unlock Clikzy Filters.');
+    throw new Error('PROFILE_INCOMPLETE: Complete your profile to 100% to unlock Filters.');
   }
 
   const safeFilters = clampFiltersToViewerAge(params.filters, viewer.isMinor);

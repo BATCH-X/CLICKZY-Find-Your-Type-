@@ -55,7 +55,7 @@ export async function signup(req: Request, res: Response, next: NextFunction): P
     const dob = new Date(parsed.data.dateOfBirth);
 
     if (calculateAge(dob) < 13) {
-      res.status(400).json({ error: 'You must be at least 13 years old to join CLICKSY.' });
+      res.status(400).json({ error: 'You must be at least 13 years old to join TWIBE.' });
       return;
     }
     if (dob.getFullYear() < 1900) {
@@ -295,7 +295,7 @@ export async function deleteAccount(req: AuthRequest, res: Response, next: NextF
     await Promise.allSettled(assetDeletes);
 
     clearAuthCookie(res);
-    res.json({ ok: true, message: 'Your Clikzy account has been successfully deleted.' });
+    res.json({ ok: true, message: 'Your TWIBE account has been successfully deleted.' });
   } catch (err) {
     next(err);
   }

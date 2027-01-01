@@ -216,7 +216,7 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
               actor: userId,
               type: 'message',
               conversation: conv._id,
-              messagePreview: text.slice(0, 120),
+              messagePreview: 'You received a new message.',
             });
 
             emitNotificationToUser(recipientId, {

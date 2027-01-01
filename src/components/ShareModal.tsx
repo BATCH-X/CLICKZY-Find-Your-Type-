@@ -55,8 +55,8 @@ export function ShareModal({ post, onClose }: ShareModalProps) {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: `Post by ${post.author?.displayName || 'CLICKSY member'}`,
-          text: post.caption || 'Check out this post on CLICKSY',
+          title: `Post by ${post.author?.displayName || 'Member'}`,
+          text: post.caption || 'Check out this post',
           url: shareUrl,
         });
         return;
@@ -139,11 +139,11 @@ export function ShareModal({ post, onClose }: ShareModalProps) {
           </button>
         </div>
 
-        {/* Direct CLICKSY Share */}
+        {/* Direct Share */}
         {user && (
           <div className="mt-5 border-t border-[var(--divider)] pt-4">
             <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              Send to a CLICKSY friend
+              Send to a friend
             </label>
             <div className="liquid-input mt-2 flex items-center gap-2 rounded-2xl px-3.5 py-2.5">
               <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
