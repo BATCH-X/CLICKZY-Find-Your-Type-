@@ -143,6 +143,66 @@ async function startServer() {
     console.log('[TWIBE] Active data provider: Firebase (Firestore). MongoDB Atlas adapter standing by for future migration.');
   }
 
+  const resolveCanonicalOrigin = (req: express.Request): string => {
+    const configured = env.appUrl?.trim().replace(/\/+$/, '');
+    if (configured && /^https?:\/\/[^/\s]+/i.test(configured)) {
+      try {
+        return new URL(configured).origin;
+      } catch {
+        // Fall back to request origin below
+      }
+    }
+    const rawProto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'https').split(',')[0].trim();
+    const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+    const rawHost = ((req.headers['x-forwarded-host'] as string) || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : 'localhost:3000';
+    return `${proto}://${safeHost}`;
+  };
+
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveCanonicalOrigin(req);
+    const body = [
+      'User-agent: *',
+      'Allow: /',
+      'Allow: /welcome',
+      'Allow: /login',
+      'Allow: /signup',
+      'Allow: /logos',
+      'Disallow: /api/',
+      'Disallow: /messages',
+      'Disallow: /notifications',
+      'Disallow: /settings',
+      'Disallow: /create',
+      'Disallow: /explore',
+      'Disallow: /profile/',
+      'Disallow: /post/',
+      `Sitemap: ${origin}/sitemap.xml`,
+      '',
+    ].join('\n');
+    res.status(200).type('text/plain; charset=utf-8').send(body);
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveCanonicalOrigin(req);
+    const routes = [
+      { path: '/', changefreq: 'daily', priority: '1.0' },
+      { path: '/signup', changefreq: 'monthly', priority: '0.8' },
+      { path: '/login', changefreq: 'monthly', priority: '0.7' },
+      { path: '/logos', changefreq: 'monthly', priority: '0.4' },
+    ];
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...routes.map(
+        (r) =>
+          `  <url>\n    <loc>${origin}${r.path}</loc>\n    <changefreq>${r.changefreq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
+      ),
+      '</urlset>',
+      '',
+    ].join('\n');
+    res.status(200).type('application/xml; charset=utf-8').send(xml);
+  });
+
   const distDir = path.resolve(__dirname, 'dist');
   const isProd = env.isProduction && fs.existsSync(distDir);
 
@@ -181,9 +241,45 @@ async function startServer() {
 
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const rawIndexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf-8') : '';
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      if (!rawIndexHtml) {
+        res.sendFile(indexHtmlPath);
+        return;
+      }
+      const origin = resolveCanonicalOrigin(req);
+      const cleanPath =
+        req.path === '/signin' ? '/login' : req.path === '/welcome' ? '/' : req.path || '/';
+      const canonicalUrl = `${origin}${cleanPath}`;
+      const ogImageUrl = `${origin}/og-image.jpg`;
+      const privateRoute =
+        cleanPath.startsWith('/messages') ||
+        cleanPath.startsWith('/notifications') ||
+        cleanPath.startsWith('/settings') ||
+        cleanPath.startsWith('/create') ||
+        cleanPath.startsWith('/explore') ||
+        cleanPath.startsWith('/profile/') ||
+        cleanPath.startsWith('/post/');
+      const html = rawIndexHtml
+        .replace('<!-- twibe:canonical -->', `<link rel="canonical" href="${canonicalUrl}" />`)
+        .replace('<meta property="og:url" content="/" />', `<meta property="og:url" content="${canonicalUrl}" />`)
+        .replace('<meta property="og:image" content="/og-image.jpg" />', `<meta property="og:image" content="${ogImageUrl}" />`)
+        .replace('<meta name="twitter:image" content="/og-image.jpg" />', `<meta name="twitter:image" content="${ogImageUrl}" />`)
+        .replace(
+          '<meta name="robots" content="index, follow" />',
+          `<meta name="robots" content="${privateRoute ? 'noindex, nofollow' : 'index, follow'}" />`
+        )
+        .replace(
+          '"@type": "WebSite",',
+          `"@type": "WebSite",\n            "url": "${origin}/",`
+        )
+        .replace(
+          '"@type": "WebApplication",',
+          `"@type": "WebApplication",\n            "url": "${origin}/",`
+        );
+      res.status(200).type('text/html; charset=utf-8').send(html);
     });
   }
 

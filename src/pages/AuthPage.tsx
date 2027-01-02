@@ -417,7 +417,7 @@ export function AuthPage({ mode }: AuthPageProps) {
         </button>
 
         {/* Visual Brand Story Column */}
-        <div className="relative hidden overflow-hidden bg-gradient-to-br from-[#0e1726] via-[#122645] to-[#0b1020] dark:from-[#000000] dark:via-[#121212] dark:to-[#0a0a0a] lg:col-span-6 lg:flex lg:flex-col lg:justify-between">
+        <div className="relative hidden overflow-hidden bg-[#000000] lg:col-span-6 lg:flex lg:flex-col lg:justify-between">
           <img
             src={HERO_IMAGE}
             alt="Friends laughing together on a rooftop at dusk"
@@ -1245,6 +1245,10 @@ export function AuthPage({ mode }: AuthPageProps) {
               <CaptchaNotice />
             </form>
           )}
+
+          <p className="mt-8 text-center text-[11px] text-[var(--text-muted)]">
+            © {new Date().getFullYear()} TWIBE
+          </p>
         </div>
       </div>
     </div>

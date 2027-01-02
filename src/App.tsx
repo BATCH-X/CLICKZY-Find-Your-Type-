@@ -9,6 +9,7 @@ import { CaptchaProvider } from './context/CaptchaContext.tsx';
 import { FilterProvider } from './context/FilterContext.tsx';
 import { SocketProvider } from './context/SocketContext.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
+import { RouteMetaSync } from './hooks/usePageMeta.ts';
 import { dataService } from './services/data/index.ts';
 
 // Route-level code splitting: only the active screen loads on startup.
@@ -97,6 +98,7 @@ export default function App() {
   return (
     <ThemeProvider>
       <BrowserRouter>
+        <RouteMetaSync />
         <ToastProvider>
           <CaptchaProvider>
             <AuthProvider>

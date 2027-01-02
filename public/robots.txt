@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Allow: /welcome
+Allow: /login
+Allow: /signup
+Allow: /logos
+Disallow: /api/
+Disallow: /messages
+Disallow: /notifications
+Disallow: /settings
+Disallow: /create
+Disallow: /explore
+Disallow: /profile/
+Disallow: /post/

@@ -2,6 +2,7 @@ import { Bookmark, Languages, Loader2, LogOut, Monitor, Moon, RotateCcw, Shield,
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Avatar } from '../components/Avatar.tsx';
+import { BrandMark } from '../components/BrandLogo.tsx';
 import { DeleteAccountModal } from '../components/DeleteAccountModal.tsx';
 import { SetupNotice } from '../components/SetupNotice.tsx';
 import { useToast } from '../components/Toast.tsx';
@@ -795,6 +796,29 @@ export function SettingsPage() {
             </div>
           </section>
         )}
+
+        {/* TWIBE Brand Identity */}
+        <section className="liquid-surface rounded-3xl p-5 sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <BrandMark size={30} variant="app-icon" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                  TWIBE Brand Assets
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Download official logos, app icons, and color palette swatches.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/logos"
+              className="liquid-btn-secondary inline-flex h-10 w-fit shrink-0 items-center justify-center rounded-full px-5 text-xs font-semibold whitespace-nowrap"
+            >
+              View Logos
+            </Link>
+          </div>
+        </section>
       </div>
 
       <DeleteAccountModal
